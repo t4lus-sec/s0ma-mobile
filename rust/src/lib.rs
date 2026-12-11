@@ -13,15 +13,18 @@ use jni::objects::{GlobalRef, JByteArray, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jstring};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+
+static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader as TokioBufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 struct ActiveSession {
     in_tx: mpsc::Sender<proto::ControlFrame>,
     stop: Arc<AtomicBool>,
+    stop_notify: Arc<Notify>,
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -215,6 +218,7 @@ fn stop_active_session() {
         && let Some(sess) = guard.take()
     {
         sess.stop.store(true, Ordering::SeqCst);
+        sess.stop_notify.notify_waiters();
     }
 }
 
@@ -311,14 +315,17 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
     let cb = Arc::new(cb_ref);
 
     stop_active_session();
+    let my_gen = SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
     let (in_tx, mut in_rx) = mpsc::channel::<proto::ControlFrame>(256);
     let stop = Arc::new(AtomicBool::new(false));
+    let stop_notify = Arc::new(Notify::new());
     {
         let mut guard = session_slot().lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(ActiveSession {
             in_tx,
             stop: Arc::clone(&stop),
+            stop_notify: Arc::clone(&stop_notify),
         });
     }
 
@@ -499,34 +506,65 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
 
             // Outbound writer task (stdin + resize from Android UI -> QUIC Stream 0).
             let stop_w = Arc::clone(&stop);
+            let notify_w = Arc::clone(&stop_notify);
             let writer_task = tokio::spawn(async move {
-                while !stop_w.load(Ordering::Relaxed) {
-                    match tokio::time::timeout(Duration::from_millis(120), in_rx.recv()).await {
-                        Ok(Some(frame)) => {
+                loop {
+                    if stop_w.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    tokio::select! {
+                        _ = notify_w.notified() => break,
+                        maybe = in_rx.recv() => {
+                            let Some(frame) = maybe else { break };
                             if proto::write_control(&mut ctl_send, &frame).await.is_err() {
                                 break;
                             }
                         }
-                        Ok(None) => break,
-                        Err(_) => {}
                     }
                 }
                 let _ = ctl_send.finish();
             });
 
             // Inbound reader loop (QUIC Stream 0 stdout -> Android xterm.js WebView).
+            // IMPORTANT: Never wrap `read_control` in `tokio::time::timeout` — `read_exact`
+            // is not cancel-safe and partial cancellations corrupt stream framing!
+            let mut end_reason = "Disconnected".to_string();
             loop {
                 if stop.load(Ordering::Relaxed) {
+                    end_reason = "Disconnected".into();
                     break;
                 }
-                match tokio::time::timeout(Duration::from_millis(150), proto::read_control(&mut ctl_recv)).await {
-                    Ok(Ok(Some(proto::ControlFrame::Stdout(bytes)))) => {
-                        call_cb_bytes(&vm, &cb, "onTerminalOutput", &bytes);
+                tokio::select! {
+                    _ = stop_notify.notified() => {
+                        end_reason = "Disconnected".into();
+                        break;
                     }
-                    Ok(Ok(Some(proto::ControlFrame::Exit(_)))) => break,
-                    Ok(Ok(Some(_))) => {}
-                    Ok(Ok(None)) | Ok(Err(_)) => break,
-                    Err(_) => {}
+                    res = proto::read_control(&mut ctl_recv) => {
+                        match res {
+                            Ok(Some(proto::ControlFrame::Stdout(bytes))) => {
+                                if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+                                    call_cb_bytes(&vm, &cb, "onTerminalOutput", &bytes);
+                                }
+                            }
+                            Ok(Some(proto::ControlFrame::Exit(code))) => {
+                                end_reason = format!("Session ended (exit {code})");
+                                break;
+                            }
+                            Ok(Some(proto::ControlFrame::Error(msg))) => {
+                                end_reason = format!("Server error: {msg}");
+                                break;
+                            }
+                            Ok(Some(_)) => {}
+                            Ok(None) => {
+                                end_reason = "Server closed session".into();
+                                break;
+                            }
+                            Err(e) => {
+                                end_reason = format!("Stream closed: {e}");
+                                break;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -535,13 +573,15 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
             conn.close(0u32.into(), b"bye");
             ep.wait_idle().await;
             drop(_wg_relay);
-            Ok::<(), String>(())
+            Ok::<String, String>(end_reason)
         }
         .await;
 
-        match run {
-            Ok(()) => call_cb_state(&vm, &cb, "disconnected", "Disconnected"),
-            Err(e) => call_cb_state(&vm, &cb, "error", &e),
+        if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+            match run {
+                Ok(reason) => call_cb_state(&vm, &cb, "disconnected", &reason),
+                Err(e) => call_cb_state(&vm, &cb, "error", &e),
+            }
         }
     });
 
@@ -597,6 +637,7 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeDisconnect(
     _class: JClass,
 ) {
     stop_active_session();
+    let my_gen = SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 }
 
 #[cfg(test)]
