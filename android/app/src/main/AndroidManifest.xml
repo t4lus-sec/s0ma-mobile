@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.s0ma.mobile"
-    android:versionCode="5"
-    android:versionName="2.2.1-terminal">
+    android:versionCode="6"
+    android:versionName="2.2.2-overview">
 
     <uses-sdk
         android:minSdkVersion="26"

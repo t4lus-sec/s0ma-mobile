@@ -4,6 +4,10 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -15,14 +19,14 @@ import android.widget.TextView;
 import java.util.regex.Pattern;
 
 /**
- * Pure flat terminal design system:
- * - Single flat #0C0C0C canvas everywhere (zero cards, zero elevation, zero depth).
- * - Crisp #00FF00 phosphor green & #008F11 accent hairline rules.
- * - Flat outline buttons that hard-invert (#00FF00 fill / #0C0C0C text) on press or active state.
+ * Pure flat monochrome phosphor terminal design system:
+ * - Single flat #0C0C0C canvas everywhere (zero cards, zero depth, zero orange).
+ * - #00FF00 phosphor green, #008F11 accent hairlines, #D4E6D4 readable body,
+ *   #5FAFFF operator prompt, and #FF4444 strictly for errors/deny/stop.
+ * - Flat 1dp outline buttons that hard-invert (#00FF00 fill / #0C0C0C text).
  */
 final class AsciiUi {
 
-    // Core monochrome terminal palette
     static final int BG_TERM = Color.parseColor("#0C0C0C");
     static final int BG_INSET = Color.parseColor("#141414");
 
@@ -32,7 +36,6 @@ final class AsciiUi {
     static final int FG_WHITE = Color.parseColor("#FFFFFF");
     static final int FG_MUTED = Color.parseColor("#6A856A");
     static final int FG_BLUE = Color.parseColor("#5FAFFF");
-    static final int FG_AMBER = Color.parseColor("#FFAA00");
     static final int FG_RED = Color.parseColor("#FF4444");
 
     private static final Pattern ANSI_CSI = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
@@ -46,7 +49,6 @@ final class AsciiUi {
                 TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
 
-    /** Flat 0dp outline box with 1dp hairline border. */
     static GradientDrawable outline(Context ctx, int fill, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
@@ -72,10 +74,7 @@ final class AsciiUi {
         return tv;
     }
 
-    /**
-     * Flat terminal button: #0C0C0C background with 1dp border, flashing hard-inverted on tap.
-     * Use {@link #statefulButton} when {@code onClick} itself restyles the button.
-     */
+    /** Flat terminal button with crisp hard-invert tap flash. */
     static TextView flatButton(
             Context ctx,
             String label,
@@ -161,7 +160,7 @@ final class AsciiUi {
         int filled = Math.round((clamped / 100.0f) * width);
         StringBuilder sb = new StringBuilder(width);
         for (int i = 0; i < width; i++) {
-            sb.append(i < filled ? '#' : '-');
+            sb.append(i < filled ? '▓' : '░');
         }
         return sb.toString();
     }
@@ -176,48 +175,177 @@ final class AsciiUi {
         return String.valueOf(n);
     }
 
+    private static void appendSpan(SpannableStringBuilder ssb, String text, int color, boolean bold) {
+        int start = ssb.length();
+        ssb.append(text);
+        ssb.setSpan(new ForegroundColorSpan(color), start, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        if (bold) {
+            ssb.setSpan(new StyleSpan(Typeface.BOLD), start, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    private static String padCenter(String s, int width) {
+        if (s.length() >= width) return s.substring(0, width);
+        int left = (width - s.length()) / 2;
+        int right = width - s.length() - left;
+        StringBuilder sb = new StringBuilder(width);
+        for (int i = 0; i < left; i++) sb.append(' ');
+        sb.append(s);
+        for (int i = 0; i < right; i++) sb.append(' ');
+        return sb.toString();
+    }
+
+    private static String padRight(String s, int width) {
+        if (s.length() >= width) return s.substring(0, width);
+        StringBuilder sb = new StringBuilder(width);
+        sb.append(s);
+        while (sb.length() < width) sb.append(' ');
+        return sb.toString();
+    }
+
     /**
-     * Flat pure-ASCII terminal schematic (drawn directly onto #0C0C0C, no card chrome).
+     * Mobile portrait edition of the OG `Alt+O` Eurorack Signal Patchbay
+     * (33-column exact grid so it fits cleanly on any phone without wrapping).
      */
-    static String buildPatchbayAscii(
+    static SpannableStringBuilder buildOverviewPatchbay(
             String target,
             String clientHost,
             boolean clientExec,
+            boolean vmAccess,
             boolean busy,
             long ctxUsed,
             long ctxWindow,
             String browserAccess,
-            boolean approvalOn
+            boolean looping,
+            boolean approvalOn,
+            boolean voiceOn,
+            int mcpOk,
+            int mcpTotal,
+            String reasoning
     ) {
+        SpannableStringBuilder s = new SpannableStringBuilder();
         String tgt = (target == null || target.isEmpty()) ? "vm" : target.toLowerCase();
-        String cNode = "client".equals(tgt) ? "*CLIENT*" : (clientHost != null && !clientHost.isEmpty() ? "[client]" : " client ");
-        String hNode = "host".equals(tgt) ? "*HOST*" : "[host]";
-        String vNode = "vm".equals(tgt) ? "*VM*" : "[vm]";
+        boolean cAct = "client".equals(tgt);
+        boolean hAct = "host".equals(tgt);
+        boolean vAct = "vm".equals(tgt);
+        boolean hasClient = clientHost != null && !clientHost.isEmpty();
 
-        String link1 = (clientHost != null && !clientHost.isEmpty()) ? (clientExec ? "===" : "...") : "   ";
-        String routeLine = "  " + cNode + link1 + hNode + "===" + vNode;
+        int cCol = cAct ? FG_GREEN : (hasClient ? FG_TEXT : FG_MUTED);
+        int hCol = hAct ? FG_GREEN : FG_TEXT;
+        int vCol = vAct ? FG_GREEN : (vmAccess ? FG_TEXT : FG_RED);
 
-        String ctxLine;
+        String cLabel = cAct ? "● CLI" : (hasClient ? "○ CLI" : "· CLI");
+        String hLabel = hAct ? "● HOST" : "○ HOST";
+        String vLabel = !vmAccess ? "× VM" : (vAct ? "● VM" : "○ VM");
+
+        // Row 0: Top Bezel (33 cols exact)
+        appendSpan(s, "╔═[", FG_ACCENT, false);
+        appendSpan(s, "⊕", FG_GREEN, true);
+        appendSpan(s, "]═══ ", FG_ACCENT, false);
+        appendSpan(s, "SIGNAL PATCHBAY", FG_GREEN, true);
+        appendSpan(s, " ═══[", FG_ACCENT, false);
+        appendSpan(s, "⊕", FG_GREEN, true);
+        appendSpan(s, "]═╗\n", FG_ACCENT, false);
+
+        // Row 1: Module tops (33 cols exact: 4 + 7 + 2 + 8 + 2 + 6 + 4)
+        appendSpan(s, "║   ", FG_ACCENT, false);
+        appendSpan(s, "┌─────┐", cAct ? FG_GREEN : FG_ACCENT, cAct);
+        appendSpan(s, "  ", FG_ACCENT, false);
+        appendSpan(s, "┌──────┐", hAct ? FG_GREEN : FG_ACCENT, hAct);
+        appendSpan(s, "  ", FG_ACCENT, false);
+        appendSpan(s, "┌────┐", vAct ? FG_GREEN : FG_ACCENT, vAct);
+        appendSpan(s, "   ║\n", FG_ACCENT, false);
+
+        // Row 2: Module bodies + patch cables (33 cols exact)
+        appendSpan(s, "║   ", FG_ACCENT, false);
+        appendSpan(s, "│", cAct ? FG_GREEN : FG_ACCENT, cAct);
+        appendSpan(s, padCenter(cLabel, 5), cCol, cAct);
+        appendSpan(s, hasClient ? "├" : "│", cAct ? FG_GREEN : FG_ACCENT, cAct);
+        appendSpan(s, hasClient ? (clientExec ? "══" : "──") : "  ", cAct ? FG_GREEN : FG_ACCENT, cAct);
+        appendSpan(s, hasClient ? "┤" : "│", hAct ? FG_GREEN : FG_ACCENT, hAct);
+        appendSpan(s, padCenter(hLabel, 6), hCol, hAct);
+        appendSpan(s, vmAccess ? "├" : "│", hAct ? FG_GREEN : FG_ACCENT, hAct);
+        appendSpan(s, vmAccess ? (vAct ? "══" : "──") : "××", vAct ? FG_GREEN : (vmAccess ? FG_ACCENT : FG_RED), vAct);
+        appendSpan(s, vmAccess ? "┤" : "│", vAct ? FG_GREEN : FG_ACCENT, vAct);
+        appendSpan(s, padCenter(vLabel, 4), vCol, vAct);
+        appendSpan(s, "│", vAct ? FG_GREEN : FG_ACCENT, vAct);
+        appendSpan(s, "   ║\n", FG_ACCENT, false);
+
+        // Row 3: Module bottoms with HOST stem at col 16 (33 cols exact)
+        appendSpan(s, "║   ", FG_ACCENT, false);
+        appendSpan(s, "└─────┘", cAct ? FG_GREEN : FG_ACCENT, cAct);
+        appendSpan(s, "  ", FG_ACCENT, false);
+        appendSpan(s, "└──┬───┘", hAct ? FG_GREEN : FG_ACCENT, hAct);
+        appendSpan(s, "  ", FG_ACCENT, false);
+        appendSpan(s, "└────┘", vAct ? FG_GREEN : FG_ACCENT, vAct);
+        appendSpan(s, "   ║\n", FG_ACCENT, false);
+
+        // Row 4: Chamber Divider with ┼ directly under HOST ┬ at col 16 (33 cols exact)
+        appendSpan(s, "╟───────────────┼───────────────╢\n", FG_ACCENT, false);
+
+        // Row 5: CDP Browser (15 inner) | VU Context Bar (15 inner)
+        String br = (browserAccess == null || browserAccess.isEmpty()) ? "off" : browserAccess.toLowerCase();
+        String brGlyph = "full".equals(br) ? "●" : ("read".equals(br) ? "◐" : "○");
+        int brCol = "off".equals(br) ? FG_MUTED : FG_GREEN;
+
+        String bar;
+        String pctStr;
         if (ctxWindow > 0) {
             int pct = (int) Math.min(100, Math.round((ctxUsed * 100.0) / ctxWindow));
-            ctxLine = String.format("  ctx     [%s] %3d%%  %s/%s",
-                    blockBar(pct, 12), pct, shortTokens(ctxUsed), shortTokens(ctxWindow));
+            bar = blockBar(pct, 8);
+            pctStr = String.format("%3d%%", pct);
         } else {
-            ctxLine = "  ctx     [------------]  --%  measuring";
+            bar = "░░░░░░░░";
+            pctStr = " --%";
         }
 
-        String tgtLabel = tgt;
-        if ("client".equals(tgt) && clientHost != null && !clientHost.isEmpty()) {
-            tgtLabel += " (" + clientHost + ")";
-        }
-        String stateLabel = busy ? "active" : "idle";
-        String brLabel = (browserAccess == null || browserAccess.isEmpty()) ? "off" : browserAccess.toLowerCase();
-        String apLabel = approvalOn ? "approval:on" : "approval:off";
+        appendSpan(s, "║ ", FG_ACCENT, false);
+        appendSpan(s, "CDP ", FG_TEXT, true);
+        appendSpan(s, padRight(brGlyph + " " + br, 10), brCol, !"off".equals(br));
+        appendSpan(s, "│ ", FG_ACCENT, false);
+        appendSpan(s, "CTX ", FG_TEXT, true);
+        appendSpan(s, bar, FG_GREEN, false);
+        appendSpan(s, "  ║\n", FG_ACCENT, false);
 
-        return "> patchbay\n"
-                + routeLine + "\n"
-                + "  target  " + tgtLabel + "\n"
-                + ctxLine + "\n"
-                + "  state   " + stateLabel + " · " + apLabel + " · web:" + brLabel;
+        // Row 6: Active state (15 inner) | Token counts (15 inner)
+        String stText = busy ? "● active" : "○ idle";
+        String tokText = ctxWindow > 0
+                ? shortTokens(ctxUsed) + "/" + shortTokens(ctxWindow) + " " + pctStr.trim()
+                : "measuring";
+        appendSpan(s, "║ ", FG_ACCENT, false);
+        appendSpan(s, padRight(stText, 14), busy ? FG_GREEN : FG_MUTED, busy);
+        appendSpan(s, "│ ", FG_ACCENT, false);
+        appendSpan(s, padRight(tokText, 14), FG_MUTED, false);
+        appendSpan(s, "║\n", FG_ACCENT, false);
+
+        // Row 7: Lower Bus Divider (33 cols exact)
+        appendSpan(s, "╟───────────────┴───────────────╢\n", FG_ACCENT, false);
+
+        // Row 8: Hardware Toggle LED Bank (33 cols exact)
+        String thinkShort = (reasoning == null ? "auto" : reasoning.replace("forced ", "")).trim();
+        if (thinkShort.length() > 6) thinkShort = thinkShort.substring(0, 6);
+        appendSpan(s, "║ ", FG_ACCENT, false);
+        appendSpan(s, "LP ", FG_MUTED, false);
+        appendSpan(s, looping ? "●" : "○", looping ? FG_GREEN : FG_MUTED, looping);
+        appendSpan(s, " │ ", FG_ACCENT, false);
+        appendSpan(s, "AP ", FG_MUTED, false);
+        appendSpan(s, approvalOn ? "●" : "○", approvalOn ? FG_GREEN : FG_MUTED, approvalOn);
+        appendSpan(s, " │ ", FG_ACCENT, false);
+        appendSpan(s, "VC ", FG_MUTED, false);
+        appendSpan(s, voiceOn ? "●" : "○", voiceOn ? FG_GREEN : FG_MUTED, voiceOn);
+        appendSpan(s, " │ ", FG_ACCENT, false);
+        appendSpan(s, padRight("MCP " + mcpOk + "/" + mcpTotal, 9), mcpOk > 0 ? FG_GREEN : FG_MUTED, false);
+        appendSpan(s, "║\n", FG_ACCENT, false);
+
+        // Row 9: Bottom Bezel with Rack Screws (33 cols exact)
+        appendSpan(s, "╚═[", FG_ACCENT, false);
+        appendSpan(s, "⊕", FG_GREEN, true);
+        appendSpan(s, "]═════ ", FG_ACCENT, false);
+        appendSpan(s, padCenter("MODE:" + thinkShort.toUpperCase(), 11), FG_TEXT, false);
+        appendSpan(s, " ═════[", FG_ACCENT, false);
+        appendSpan(s, "⊕", FG_GREEN, true);
+        appendSpan(s, "]═╝", FG_ACCENT, false);
+
+        return s;
     }
 }
