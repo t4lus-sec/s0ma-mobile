@@ -1,8 +1,14 @@
 //! Native Android JNI bridge for `s0ma` over QUIC (`s0ma-quic/1`, Ed25519 mTLS)
 //! with embedded pure-Rust userspace WireGuard (`boringtun`).
 //!
-//! Directly shares `auth.rs`, `proto.rs`, and `wg.rs` from the desktop `s0ma`
-//! crate so mobile and workstation protocols never drift.
+//! Dual-stream architecture over ONE WireGuard + QUIC connection:
+//! - **Stream A (`s0ma-mobile-native`):** Connects directly to the workstation's
+//!   `s0ma-attach 2` JSON-lines bus (`data/s0ma.sock`) with zero PTY overhead
+//!   and full multi-device concurrency safety (mobile + laptop + workstation).
+//!   Drives the native ASCII Stream, Approvals, and Eurorack Deck views.
+//! - **Stream B (`xterm-256color`, on-demand):** Opened lazily over the SAME
+//!   QUIC connection only when the user switches to the `[>_ TERM]` tab, and
+//!   closed cleanly without disturbing the tunnel.
 
 mod quic;
 use quic::{auth, proto, wg};
@@ -15,16 +21,32 @@ use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-
-static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader as TokioBufReader};
 use tokio::sync::{Notify, mpsc};
 
-struct ActiveSession {
+const NATIVE_ATTACH_TERM: &str = "s0ma-mobile-native";
+
+static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
+static PTY_GEN: AtomicU64 = AtomicU64::new(0);
+
+struct ActivePty {
     in_tx: mpsc::Sender<proto::ControlFrame>,
     stop: Arc<AtomicBool>,
     stop_notify: Arc<Notify>,
+}
+
+struct ActiveSession {
+    generation: u64,
+    attach_tx: mpsc::Sender<Vec<u8>>,
+    legacy_pty: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    stop_notify: Arc<Notify>,
+    conn: Arc<Mutex<Option<quinn::Connection>>>,
+    device_name: String,
+    vm: Arc<JavaVM>,
+    cb: Arc<GlobalRef>,
+    pty: Arc<Mutex<Option<ActivePty>>>,
 }
 
 fn runtime() -> &'static tokio::runtime::Runtime {
@@ -213,10 +235,20 @@ async fn serve_mobile_rpc(
     let _ = send.finish();
 }
 
+fn stop_pty_in(pty_slot: &Mutex<Option<ActivePty>>) {
+    if let Ok(mut guard) = pty_slot.lock()
+        && let Some(p) = guard.take()
+    {
+        p.stop.store(true, Ordering::SeqCst);
+        p.stop_notify.notify_waiters();
+    }
+}
+
 fn stop_active_session() {
     if let Ok(mut guard) = session_slot().lock()
         && let Some(sess) = guard.take()
     {
+        stop_pty_in(&sess.pty);
         sess.stop.store(true, Ordering::SeqCst);
         sess.stop_notify.notify_waiters();
     }
@@ -232,7 +264,6 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeInit(
 ) -> jstring {
     let dir = jstr(&mut env, &config_dir);
     if !dir.is_empty() {
-        // Store Ed25519 keys inside Android app-private filesDir (`XDG_CONFIG_HOME/s0ma/`).
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", &dir);
         }
@@ -256,7 +287,12 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeValidateWgConfig(
     match wg::WgConfig::parse(&text) {
         Ok(cfg) => return_jstring(
             &mut env,
-            &format!("OK: client={} · endpoint={} · mtu={}", cfg.client_ipv4, cfg.endpoint, cfg.quic_mtu()),
+            &format!(
+                "OK: client={} · endpoint={} · mtu={}",
+                cfg.client_ipv4,
+                cfg.endpoint,
+                cfg.quic_mtu()
+            ),
         ),
         Err(e) => return_jstring(&mut env, &format!("ERR:{e}")),
     }
@@ -281,6 +317,9 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeParseServerPin(
     }
 }
 
+/// Connect QUIC (+ embedded WireGuard as configured) and open Stream A (`s0ma-mobile-native`)
+/// directly to the workstation's structured `s0ma-attach 2` JSON-lines bus.
+///
 /// `wg_mode`: 0 = Auto (LAN direct, off-LAN WireGuard), 1 = Force WireGuard, 2 = Direct LAN only.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
@@ -292,10 +331,6 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
     wg_text: JString,
     wg_mode: jint,
     device_name: JString,
-    cols: jint,
-    rows: jint,
-    xpixel: jint,
-    ypixel: jint,
     callback: JObject,
 ) -> jboolean {
     let host_s = jstr(&mut env, &host).trim().to_string();
@@ -303,7 +338,11 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
     let wg_raw = jstr(&mut env, &wg_text);
     let dev_name = {
         let d = jstr(&mut env, &device_name);
-        if d.trim().is_empty() { "android".into() } else { d.trim().to_string() }
+        if d.trim().is_empty() {
+            "android".into()
+        } else {
+            d.trim().to_string()
+        }
     };
     let Ok(vm) = env.get_java_vm() else {
         return 0;
@@ -317,22 +356,28 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
     stop_active_session();
     let my_gen = SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
-    let (in_tx, mut in_rx) = mpsc::channel::<proto::ControlFrame>(256);
+    let (attach_tx, mut attach_rx) = mpsc::channel::<Vec<u8>>(256);
+    let legacy_pty = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let stop_notify = Arc::new(Notify::new());
+    let conn_slot = Arc::new(Mutex::new(None));
+    let pty_slot = Arc::new(Mutex::new(None));
     {
         let mut guard = session_slot().lock().unwrap_or_else(|p| p.into_inner());
         *guard = Some(ActiveSession {
-            in_tx,
+            generation: my_gen,
+            attach_tx,
+            legacy_pty: Arc::clone(&legacy_pty),
             stop: Arc::clone(&stop),
             stop_notify: Arc::clone(&stop_notify),
+            conn: Arc::clone(&conn_slot),
+            device_name: dev_name.clone(),
+            vm: Arc::clone(&vm),
+            cb: Arc::clone(&cb),
+            pty: Arc::clone(&pty_slot),
         });
     }
 
-    let init_cols = (cols.max(20).min(u16::MAX as i32)) as u16;
-    let init_rows = (rows.max(8).min(u16::MAX as i32)) as u16;
-    let init_xp = (xpixel.max(0).min(u16::MAX as i32)) as u16;
-    let init_yp = (ypixel.max(0).min(u16::MAX as i32)) as u16;
     let init_port = if port > 0 && port <= 65535 {
         port as u16
     } else {
@@ -368,21 +413,19 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                 )
                 .await
                 .map_err(|e| format!("QUIC via WireGuard ({}) failed: {e}", cfg.endpoint))?;
-                Ok::<_, String>((ep, conn, Some(relay), "QUIC · WG"))
+                Ok::<_, String>((ep, conn, Some(relay), "QUIC·WG"))
             };
 
             let (ep, conn, _wg_relay, via_badge) = match wg_mode {
-                // Force WireGuard
                 1 => {
                     let cfg = wg_cfg.ok_or_else(|| {
                         "Force WireGuard selected, but no wireguard.conf imported in Settings".to_string()
                     })?;
-                    call_cb_state(&vm, &cb, "connecting", "WireGuard + QUIC…");
+                    call_cb_state(&vm, &cb, "connecting", "WG+QUIC…");
                     dial_via_wg(cfg, client_cert, client_key, expected_fp).await?
                 }
-                // Direct LAN only
                 2 => {
-                    call_cb_state(&vm, &cb, "connecting", &format!("Direct QUIC {remote_addr}…"));
+                    call_cb_state(&vm, &cb, "connecting", &format!("LAN {remote_addr}…"));
                     let (ep, conn) = dial_quic_once(
                         remote_addr,
                         client_cert,
@@ -392,9 +435,8 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                         None,
                     )
                     .await?;
-                    (ep, conn, None, "QUIC · LAN")
+                    (ep, conn, None, "QUIC·LAN")
                 }
-                // Auto: direct on LAN, embedded WireGuard off-LAN
                 _ => {
                     let has_wg = wg_cfg.is_some();
                     let lan_ok = if has_wg {
@@ -410,10 +452,10 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                     if !lan_ok
                         && let Some(cfg) = wg_cfg
                     {
-                        call_cb_state(&vm, &cb, "connecting", "Off-LAN → WireGuard + QUIC…");
+                        call_cb_state(&vm, &cb, "connecting", "WG+QUIC…");
                         dial_via_wg(cfg, client_cert, client_key, expected_fp).await?
                     } else {
-                        call_cb_state(&vm, &cb, "connecting", &format!("QUIC {remote_addr}…"));
+                        call_cb_state(&vm, &cb, "connecting", &format!("LAN {remote_addr}…"));
                         let direct_timeout = if has_wg {
                             Duration::from_millis(1600)
                         } else {
@@ -429,10 +471,10 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                         )
                         .await
                         {
-                            Ok((ep, conn)) => (ep, conn, None, "QUIC · LAN"),
+                            Ok((ep, conn)) => (ep, conn, None, "QUIC·LAN"),
                             Err(direct_err) => {
                                 if let Some(cfg) = wg_cfg {
-                                    call_cb_state(&vm, &cb, "connecting", "WireGuard + QUIC…");
+                                    call_cb_state(&vm, &cb, "connecting", "WG+QUIC…");
                                     dial_via_wg(cfg, client_cert, client_key, expected_fp).await?
                                 } else {
                                     return Err(direct_err);
@@ -443,47 +485,19 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                 }
             };
 
-            let (mut ctl_send, mut ctl_recv) = conn
-                .open_bi()
-                .await
-                .map_err(|e| format!("open QUIC control stream: {e}"))?;
-
-            let hello = proto::ClientHello {
-                version: proto::PROTOCOL_VERSION,
-                cols: init_cols,
-                rows: init_rows,
-                xpixel: init_xp,
-                ypixel: init_yp,
-                term: "xterm-256color".into(),
-                colorterm: "truecolor".into(),
-                kitty_graphics: false,
-                host: dev_name.clone(),
-                home: "/sdcard".into(),
-                exec_capable: false,
-            };
-            proto::write_control(&mut ctl_send, &proto::ControlFrame::Hello(hello))
-                .await
-                .map_err(|e| format!("send ClientHello: {e}"))?;
-
-            match proto::read_control(&mut ctl_recv)
-                .await
-                .map_err(|e| format!("read Welcome: {e}"))?
-            {
-                Some(proto::ControlFrame::Welcome(_)) => {}
-                Some(proto::ControlFrame::Error(msg)) => {
-                    return Err(format!("server rejected session: {msg}"));
-                }
-                _ => {
-                    return Err(
-                        "server closed before Welcome — ensure this phone's fingerprint is authorized via `s0ma --quic-bootstrap <fp> phone`"
-                            .into(),
-                    );
-                }
+            if stop.load(Ordering::Relaxed) || SESSION_GEN.load(Ordering::SeqCst) != my_gen {
+                conn.close(0u32.into(), b"cancelled");
+                ep.wait_idle().await;
+                drop(_wg_relay);
+                return Ok::<String, String>("Disconnected".into());
             }
 
-            call_cb_state(&vm, &cb, "connected", via_badge);
+            {
+                let mut cguard = conn_slot.lock().unwrap_or_else(|p| p.into_inner());
+                *cguard = Some(conn.clone());
+            }
 
-            // Reverse mobile RPC task (clipboard copy + device hello).
+            // Reverse mobile RPC listener (clipboard copy + device hello for PTY stream).
             let rpc_conn = conn.clone();
             let rpc_vm = Arc::clone(&vm);
             let rpc_cb = Arc::clone(&cb);
@@ -504,7 +518,46 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                 }
             });
 
-            // Outbound writer task (stdin + resize from Android UI -> QUIC Stream 0).
+            // Open Stream A: native structured `s0ma-attach 2` JSON-lines bridge.
+            let (mut ctl_send, mut ctl_recv) = conn
+                .open_bi()
+                .await
+                .map_err(|e| format!("open QUIC native attach stream: {e}"))?;
+
+            let hello = proto::ClientHello {
+                version: proto::PROTOCOL_VERSION,
+                cols: 80,
+                rows: 24,
+                xpixel: 0,
+                ypixel: 0,
+                term: NATIVE_ATTACH_TERM.into(),
+                colorterm: "truecolor".into(),
+                kitty_graphics: false,
+                host: dev_name.clone(),
+                home: "/sdcard".into(),
+                exec_capable: false,
+            };
+            proto::write_control(&mut ctl_send, &proto::ControlFrame::Hello(hello))
+                .await
+                .map_err(|e| format!("send ClientHello: {e}"))?;
+
+            match proto::read_control(&mut ctl_recv)
+                .await
+                .map_err(|e| format!("read Welcome: {e}"))?
+            {
+                Some(proto::ControlFrame::Welcome(_)) => {}
+                Some(proto::ControlFrame::Error(msg)) => {
+                    return Err(format!("server rejected session: {msg}"));
+                }
+                _ => {
+                    return Err(
+                        "server closed before Welcome — authorize this phone via `s0ma --quic-bootstrap <fp> phone`"
+                            .into(),
+                    );
+                }
+            }
+
+            // Stream A outbound JSON writer task.
             let stop_w = Arc::clone(&stop);
             let notify_w = Arc::clone(&stop_notify);
             let writer_task = tokio::spawn(async move {
@@ -514,9 +567,12 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                     }
                     tokio::select! {
                         _ = notify_w.notified() => break,
-                        maybe = in_rx.recv() => {
-                            let Some(frame) = maybe else { break };
-                            if proto::write_control(&mut ctl_send, &frame).await.is_err() {
+                        maybe = attach_rx.recv() => {
+                            let Some(data) = maybe else { break };
+                            if proto::write_control(&mut ctl_send, &proto::ControlFrame::Stdin(data))
+                                .await
+                                .is_err()
+                            {
                                 break;
                             }
                         }
@@ -525,10 +581,12 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                 let _ = ctl_send.finish();
             });
 
-            // Inbound reader loop (QUIC Stream 0 stdout -> Android xterm.js WebView).
-            // IMPORTANT: Never wrap `read_control` in `tokio::time::timeout` — `read_exact`
-            // is not cancel-safe and partial cancellations corrupt stream framing!
-            let mut end_reason = "Disconnected".to_string();
+            // Stream A inbound JSON-lines reader loop (cancel-safe select!).
+            let mut line_buf: Vec<u8> = Vec::with_capacity(64 * 1024);
+            let mut greeted = false;
+            let mut legacy_mode = false;
+            let end_reason: String;
+
             loop {
                 if stop.load(Ordering::Relaxed) {
                     end_reason = "Disconnected".into();
@@ -542,8 +600,47 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                     res = proto::read_control(&mut ctl_recv) => {
                         match res {
                             Ok(Some(proto::ControlFrame::Stdout(bytes))) => {
-                                if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
-                                    call_cb_bytes(&vm, &cb, "onTerminalOutput", &bytes);
+                                if legacy_mode {
+                                    // Old server fell back to PTY on Stream A; forward to terminal!
+                                    if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+                                        call_cb_bytes(&vm, &cb, "onTerminalOutput", &bytes);
+                                    }
+                                    continue;
+                                }
+                                line_buf.extend_from_slice(&bytes);
+
+                                // Detect pre-2.2.0 workstation daemon (emits raw ANSI instead of "s0ma-attach 2\n").
+                                if !greeted && (line_buf.contains(&0x1b) || (line_buf.len() >= 16 && !line_buf.starts_with(b"s0ma-attach"))) {
+                                    legacy_mode = true;
+                                    legacy_pty.store(true, Ordering::SeqCst);
+                                    greeted = true;
+                                    if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+                                        call_cb_state(&vm, &cb, "legacy_connected", via_badge);
+                                        call_cb_bytes(&vm, &cb, "onTerminalOutput", &line_buf);
+                                    }
+                                    line_buf.clear();
+                                    continue;
+                                }
+
+                                while let Some(nl) = line_buf.iter().position(|&b| b == b'\n') {
+                                    let raw_line: Vec<u8> = line_buf.drain(..=nl).collect();
+                                    let text = String::from_utf8_lossy(&raw_line);
+                                    let trimmed = text.trim();
+                                    if trimmed.is_empty() {
+                                        continue;
+                                    }
+                                    if !greeted {
+                                        if trimmed.starts_with("s0ma-attach") {
+                                            greeted = true;
+                                            if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+                                                call_cb_state(&vm, &cb, "connected", via_badge);
+                                            }
+                                        }
+                                        continue;
+                                    }
+                                    if SESSION_GEN.load(Ordering::SeqCst) == my_gen {
+                                        call_cb_str(&vm, &cb, "onAttachEvent", trimmed);
+                                    }
                                 }
                             }
                             Ok(Some(proto::ControlFrame::Exit(code))) => {
@@ -568,6 +665,7 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
                 }
             }
 
+            stop_pty_in(&pty_slot);
             writer_task.abort();
             rpc_task.abort();
             conn.close(0u32.into(), b"bye");
@@ -588,6 +686,181 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeConnect(
     1
 }
 
+/// Send one `ToPrimary` JSON line over Stream A (`s0ma-attach 2`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeSendAttachJson(
+    mut env: JNIEnv,
+    _class: JClass,
+    json_line: JString,
+) -> jboolean {
+    let mut text = jstr(&mut env, &json_line);
+    if text.trim().is_empty() {
+        return 0;
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if let Ok(guard) = session_slot().lock()
+        && let Some(sess) = guard.as_ref()
+    {
+        return if sess.attach_tx.try_send(text.into_bytes()).is_ok() {
+            1
+        } else {
+            0
+        };
+    }
+    0
+}
+
+/// Lazily open Stream B (`xterm-256color` full PTY) over the SAME active QUIC connection
+/// when the user taps the `[>_ TERM]` tab.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeOpenTerm(
+    _env: JNIEnv,
+    _class: JClass,
+    cols: jint,
+    rows: jint,
+    xpixel: jint,
+    ypixel: jint,
+) -> jboolean {
+    let (session_gen, conn, device_name, vm, cb, pty_slot) = {
+        let guard = session_slot().lock().unwrap_or_else(|p| p.into_inner());
+        let Some(sess) = guard.as_ref() else {
+            return 0;
+        };
+        let conn_opt = sess
+            .conn
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let Some(conn) = conn_opt else {
+            return 0;
+        };
+        (
+            sess.generation,
+            conn,
+            sess.device_name.clone(),
+            Arc::clone(&sess.vm),
+            Arc::clone(&sess.cb),
+            Arc::clone(&sess.pty),
+        )
+    };
+
+    stop_pty_in(&pty_slot);
+    let my_pty_gen = PTY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+
+    let (in_tx, mut in_rx) = mpsc::channel::<proto::ControlFrame>(256);
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_notify = Arc::new(Notify::new());
+    {
+        let mut pguard = pty_slot.lock().unwrap_or_else(|p| p.into_inner());
+        *pguard = Some(ActivePty {
+            in_tx,
+            stop: Arc::clone(&stop),
+            stop_notify: Arc::clone(&stop_notify),
+        });
+    }
+
+    let init_cols = (cols.max(20).min(u16::MAX as i32)) as u16;
+    let init_rows = (rows.max(8).min(u16::MAX as i32)) as u16;
+    let init_xp = (xpixel.max(0).min(u16::MAX as i32)) as u16;
+    let init_yp = (ypixel.max(0).min(u16::MAX as i32)) as u16;
+
+    runtime().spawn(async move {
+        let Ok((mut ctl_send, mut ctl_recv)) = conn.open_bi().await else {
+            return;
+        };
+        let hello = proto::ClientHello {
+            version: proto::PROTOCOL_VERSION,
+            cols: init_cols,
+            rows: init_rows,
+            xpixel: init_xp,
+            ypixel: init_yp,
+            term: "xterm-256color".into(),
+            colorterm: "truecolor".into(),
+            kitty_graphics: false,
+            host: device_name,
+            home: "/sdcard".into(),
+            exec_capable: false,
+        };
+        if proto::write_control(&mut ctl_send, &proto::ControlFrame::Hello(hello))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        match proto::read_control(&mut ctl_recv).await {
+            Ok(Some(proto::ControlFrame::Welcome(_))) => {}
+            _ => return,
+        }
+
+        let stop_w = Arc::clone(&stop);
+        let notify_w = Arc::clone(&stop_notify);
+        let writer_task = tokio::spawn(async move {
+            loop {
+                if stop_w.load(Ordering::Relaxed) {
+                    break;
+                }
+                tokio::select! {
+                    _ = notify_w.notified() => break,
+                    maybe = in_rx.recv() => {
+                        let Some(frame) = maybe else { break };
+                        if proto::write_control(&mut ctl_send, &frame).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            let _ = ctl_send.finish();
+        });
+
+        loop {
+            if stop.load(Ordering::Relaxed)
+                || SESSION_GEN.load(Ordering::SeqCst) != session_gen
+                || PTY_GEN.load(Ordering::SeqCst) != my_pty_gen
+            {
+                break;
+            }
+            tokio::select! {
+                _ = stop_notify.notified() => break,
+                res = proto::read_control(&mut ctl_recv) => {
+                    match res {
+                        Ok(Some(proto::ControlFrame::Stdout(bytes))) => {
+                            if SESSION_GEN.load(Ordering::SeqCst) == session_gen
+                                && PTY_GEN.load(Ordering::SeqCst) == my_pty_gen
+                            {
+                                call_cb_bytes(&vm, &cb, "onTerminalOutput", &bytes);
+                            }
+                        }
+                        Ok(Some(proto::ControlFrame::Exit(_)))
+                        | Ok(Some(proto::ControlFrame::Error(_)))
+                        | Ok(None)
+                        | Err(_) => break,
+                        Ok(Some(_)) => {}
+                    }
+                }
+            }
+        }
+
+        writer_task.abort();
+    });
+
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeCloseTerm(
+    _env: JNIEnv,
+    _class: JClass,
+) {
+    let _ = PTY_GEN.fetch_add(1, Ordering::SeqCst);
+    if let Ok(guard) = session_slot().lock()
+        && let Some(sess) = guard.as_ref()
+    {
+        stop_pty_in(&sess.pty);
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeSendInput(
     env: JNIEnv,
@@ -603,7 +876,15 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeSendInput(
     if let Ok(guard) = session_slot().lock()
         && let Some(sess) = guard.as_ref()
     {
-        let _ = sess.in_tx.try_send(proto::ControlFrame::Stdin(bytes));
+        if sess.legacy_pty.load(Ordering::Relaxed) {
+            let _ = sess.attach_tx.try_send(bytes);
+            return;
+        }
+        if let Ok(pguard) = sess.pty.lock()
+            && let Some(pty) = pguard.as_ref()
+        {
+            let _ = pty.in_tx.try_send(proto::ControlFrame::Stdin(bytes));
+        }
     }
 }
 
@@ -621,8 +902,10 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeResize(
     }
     if let Ok(guard) = session_slot().lock()
         && let Some(sess) = guard.as_ref()
+        && let Ok(pguard) = sess.pty.lock()
+        && let Some(pty) = pguard.as_ref()
     {
-        let _ = sess.in_tx.try_send(proto::ControlFrame::Resize {
+        let _ = pty.in_tx.try_send(proto::ControlFrame::Resize {
             cols: cols.min(u16::MAX as i32) as u16,
             rows: rows.min(u16::MAX as i32) as u16,
             xpixel: xpixel.max(0).min(u16::MAX as i32) as u16,
@@ -637,7 +920,8 @@ pub extern "system" fn Java_com_s0ma_mobile_NativeBridge_nativeDisconnect(
     _class: JClass,
 ) {
     stop_active_session();
-    let my_gen = SESSION_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = SESSION_GEN.fetch_add(1, Ordering::SeqCst);
+    let _ = PTY_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 #[cfg(test)]
