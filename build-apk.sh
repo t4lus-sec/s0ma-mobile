@@ -53,8 +53,7 @@ javac -source 17 -target 17 \
   -classpath "$PLATFORM_JAR" \
   -d "$BUILD_DIR/classes" \
   "$BUILD_DIR/gen/com/s0ma/mobile/R.java" \
-  "$APP_MAIN/java/com/s0ma/mobile/NativeBridge.java" \
-  "$APP_MAIN/java/com/s0ma/mobile/MainActivity.java"
+  "$APP_MAIN/java/com/s0ma/mobile/"*.java
 
 echo "[4/6] Converting bytecode to DEX…"
 CLASS_FILES=()

@@ -6,6 +6,7 @@ public final class NativeBridge {
     }
 
     public interface SessionCallback {
+        void onAttachEvent(String jsonLine);
         void onTerminalOutput(byte[] data);
         void onStateChanged(String state, String detail);
         void onClipboardCopy(String text);
@@ -24,12 +25,14 @@ public final class NativeBridge {
             String wgText,
             int wgMode,
             String deviceName,
-            int cols,
-            int rows,
-            int xpixel,
-            int ypixel,
             SessionCallback callback
     );
+
+    public static native boolean nativeSendAttachJson(String jsonLine);
+
+    public static native boolean nativeOpenTerm(int cols, int rows, int xpixel, int ypixel);
+
+    public static native void nativeCloseTerm();
 
     public static native void nativeSendInput(byte[] data);
 
