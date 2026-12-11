@@ -171,7 +171,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         });
 
         setContentView(root);
-        root.requestApplyInsets();
+        root.post(root::requestApplyInsets);
     }
 
     @Override
