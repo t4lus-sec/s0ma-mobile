@@ -9,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -25,6 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -114,7 +116,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
 
-        root.addView(buildTopBar());
+        View topBar = buildTopBar();
+        root.addView(topBar);
 
         webView = new WebView(this);
         webView.setBackgroundColor(BG_DARK);
@@ -133,9 +136,42 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         webView.loadUrl("file:///android_asset/terminal.html");
         root.addView(webView);
 
-        root.addView(buildShortcutBar());
+        View shortcutBar = buildShortcutBar();
+        root.addView(shortcutBar);
+
+        // Android 15 (API 35) enforces edge-to-edge: pad topBar below status bar/cutout
+        // and shortcutBar above gesture nav bar & soft keyboard (IME), then refit xterm.js.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topInset;
+            int bottomInset;
+            int leftInset;
+            int rightInset;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime()
+                );
+                topInset = bars.top;
+                bottomInset = bars.bottom;
+                leftInset = bars.left;
+                rightInset = bars.right;
+            } else {
+                topInset = insets.getSystemWindowInsetTop();
+                bottomInset = insets.getSystemWindowInsetBottom();
+                leftInset = insets.getSystemWindowInsetLeft();
+                rightInset = insets.getSystemWindowInsetRight();
+            }
+            topBar.setPadding(dp(8) + leftInset, dp(8) + topInset, dp(8) + rightInset, dp(8));
+            shortcutBar.setPadding(dp(6) + leftInset, dp(6), dp(6) + rightInset, dp(8) + bottomInset);
+            if (webReady && webView != null) {
+                mainHandler.post(() -> webView.evaluateJavascript("window.s0maFit()", null));
+            }
+            return insets;
+        });
 
         setContentView(root);
+        root.requestApplyInsets();
     }
 
     @Override
@@ -172,7 +208,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         statusBadge.setTextColor(FG_DIM);
         statusBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         statusBadge.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        statusBadge.setPadding(dp(8), dp(4), dp(8), dp(4));
+        statusBadge.setPadding(dp(10), dp(6), dp(10), dp(6));
         statusBadge.setBackground(pillBg(BG_PILL, BORDER_SUBTLE));
         statusBadge.setOnClickListener(v -> showSettingsDialog());
         bar.addView(statusBadge);
@@ -243,11 +279,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         tv.setTextColor(ACCENT_TEAL);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setPadding(dp(8), dp(4), dp(8), dp(4));
+        tv.setPadding(dp(10), dp(6), dp(10), dp(6));
         tv.setBackground(pillBg(BG_PILL, BORDER_SUBTLE));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(5);
+        lp.rightMargin = dp(6);
         tv.setLayoutParams(lp);
         tv.setOnClickListener(v -> {
             action.run();
@@ -260,13 +296,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         TextView tv = new TextView(this);
         tv.setText(glyph);
         tv.setTextColor(ACCENT_GREEN);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setPadding(dp(9), dp(3), dp(9), dp(3));
+        tv.setPadding(dp(11), dp(5), dp(11), dp(5));
         tv.setBackground(pillBg(BG_PILL, BORDER_SUBTLE));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(5);
+        lp.leftMargin = dp(6);
         tv.setLayoutParams(lp);
         tv.setOnClickListener(v -> action.run());
         return tv;
@@ -278,7 +314,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         tv.setTextColor(FG_MAIN);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        tv.setPadding(dp(11), dp(6), dp(11), dp(6));
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
         tv.setBackground(pillBg(BG_PILL, BORDER_SUBTLE));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -479,10 +515,36 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(BG_DARK);
+        scroll.setFitsSystemWindows(false);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(16), dp(16), dp(24));
+
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int topI;
+            int botI;
+            int leftI;
+            int rightI;
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets bars = insets.getInsets(
+                        WindowInsets.Type.systemBars()
+                                | WindowInsets.Type.displayCutout()
+                                | WindowInsets.Type.ime()
+                );
+                topI = bars.top;
+                botI = bars.bottom;
+                leftI = bars.left;
+                rightI = bars.right;
+            } else {
+                topI = insets.getSystemWindowInsetTop();
+                botI = insets.getSystemWindowInsetBottom();
+                leftI = insets.getSystemWindowInsetLeft();
+                rightI = insets.getSystemWindowInsetRight();
+            }
+            box.setPadding(dp(16) + leftI, dp(16) + topI, dp(16) + rightI, dp(24) + botI);
+            return insets;
+        });
 
         // Header
         TextView title = new TextView(this);
@@ -686,7 +748,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         scroll.addView(box);
         dlg.setContentView(scroll);
+        Window dw = dlg.getWindow();
+        if (dw != null) {
+            dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            dw.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            dw.setStatusBarColor(BG_DARK);
+            dw.setNavigationBarColor(BG_DARK);
+            dw.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dlg.show();
+        scroll.requestApplyInsets();
     }
 
     private void refreshWgStatus(String wgText, TextView statusView) {
