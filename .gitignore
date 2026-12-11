@@ -1,0 +1,11 @@
+build/
+rust/target/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.conf
+*.pem
+*.key
+*.der
+.DS_Store

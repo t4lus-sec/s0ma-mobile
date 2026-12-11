@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="xterm.css" />
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #080D14;
+    touch-action: manipulation;
+  }
+  #terminal {
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 2px 3px;
+  }
+  .xterm-viewport {
+    background-color: #080D14 !important;
+  }
+</style>
+</head>
+<body>
+<div id="terminal"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+(function() {
+  let stickyCtrl = false;
+  let stickyAlt = false;
+
+  const term = new Terminal({
+    cursorBlink: true,
+    cursorStyle: 'block',
+    fontFamily: '"Courier New", "Droid Sans Mono", monospace',
+    fontSize: 12,
+    lineHeight: 1.08,
+    scrollback: 3000,
+    allowProposedApi: false,
+    theme: {
+      background: '#080D14',
+      foreground: '#17A88B',
+      cursor: '#33FF33',
+      cursorAccent: '#080D14',
+      selectionBackground: '#17A88B',
+      selectionForeground: '#080D14',
+      black: '#1E2229',
+      red: '#ED1515',
+      green: '#44853A',
+      yellow: '#F67400',
+      blue: '#1D99F3',
+      magenta: '#9B59B6',
+      cyan: '#1ABC9C',
+      white: '#FCFCFC',
+      brightBlack: '#7F8C8D',
+      brightRed: '#C0392B',
+      brightGreen: '#55A649',
+      brightYellow: '#FDBC4B',
+      brightBlue: '#3DAEE9',
+      brightMagenta: '#8E44AD',
+      brightCyan: '#16A085',
+      brightWhite: '#FFFFFF'
+    }
+  });
+
+  const fitAddon = new FitAddon.FitAddon();
+  term.loadAddon(fitAddon);
+  const el = document.getElementById('terminal');
+  term.open(el);
+
+  function notifyResize() {
+    try {
+      fitAddon.fit();
+      const rect = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const xp = Math.round(rect.width * dpr);
+      const yp = Math.round(rect.height * dpr);
+      if (window.AndroidTerm) {
+        window.AndroidTerm.onResize(term.cols, term.rows, xp, yp);
+      }
+    } catch (_) {}
+  }
+
+  function encodeUtf8ToBase64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function decodeBase64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function applyStickyMods(data) {
+    if (!stickyCtrl && !stickyAlt) return data;
+    if (data.length === 1) {
+      let ch = data.charCodeAt(0);
+      let out = data;
+      if (stickyCtrl) {
+        if (ch >= 97 && ch <= 122) out = String.fromCharCode(ch - 96);
+        else if (ch >= 65 && ch <= 90) out = String.fromCharCode(ch - 64);
+        else if (data === '[' || data === '3') out = '\x1b';
+        else if (data === ' ') out = '\x00';
+      }
+      if (stickyAlt) {
+        out = '\x1b' + out;
+      }
+      stickyCtrl = false;
+      stickyAlt = false;
+      if (window.AndroidTerm) window.AndroidTerm.onModsCleared();
+      return out;
+    }
+    return data;
+  }
+
+  term.onData(function(data) {
+    const finalData = applyStickyMods(data);
+    if (window.AndroidTerm) {
+      window.AndroidTerm.onInputBase64(encodeUtf8ToBase64(finalData));
+    }
+  });
+
+  window.s0maWriteBase64 = function(b64) {
+    try {
+      term.write(decodeBase64ToBytes(b64));
+    } catch (_) {}
+  };
+
+  window.s0maWriteNotice = function(msg) {
+    term.writeln('\r\n\x1b[38;2;51;255;51m[s0ma]\x1b[0m ' + msg);
+  };
+
+  window.s0maClear = function() {
+    term.reset();
+  };
+
+  window.s0maSetFontSize = function(px) {
+    term.options.fontSize = Math.max(8, Math.min(24, px));
+    notifyResize();
+  };
+
+  window.s0maSetMods = function(ctrl, alt) {
+    stickyCtrl = !!ctrl;
+    stickyAlt = !!alt;
+  };
+
+  window.s0maFocus = function() {
+    term.focus();
+  };
+
+  window.s0maFit = notifyResize;
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(notifyResize).observe(el);
+  }
+  window.addEventListener('resize', notifyResize);
+
+  // Touch vertical drag scroll fallback when not in alternate screen mouse mode.
+  let lastTouchY = null;
+  el.addEventListener('touchstart', function(ev) {
+    if (ev.touches.length === 1) lastTouchY = ev.touches[0].clientY;
+  }, { passive: true });
+  el.addEventListener('touchmove', function(ev) {
+    if (ev.touches.length === 1 && lastTouchY !== null) {
+      const dy = lastTouchY - ev.touches[0].clientY;
+      if (Math.abs(dy) >= 24) {
+        const lines = Math.trunc(dy / 16);
+        term.scrollLines(lines);
+        lastTouchY = ev.touches[0].clientY;
+      }
+    }
+  }, { passive: true });
+  el.addEventListener('touchend', function() { lastTouchY = null; }, { passive: true });
+
+  setTimeout(function() {
+    notifyResize();
+    if (window.AndroidTerm) window.AndroidTerm.onReady(term.cols, term.rows);
+  }, 80);
+})();
+</script>
+</body>
+</html>
