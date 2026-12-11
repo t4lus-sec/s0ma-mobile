@@ -70,8 +70,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private static final int REQ_PICK_WG_CONF = 4201;
 
     private static final int TAB_STREAM = 0;
-    private static final int TAB_OVERVIEW = 1;
-    private static final int TAB_TERM = 2;
+    private static final int TAB_PROJECTS = 1;
+    private static final int TAB_OVERVIEW = 2;
+    private static final int TAB_TERM = 3;
     private static final int MAX_STREAM_BLOCKS = 90;
     private static final String[] SPINNER = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 
@@ -87,14 +88,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private TextView headerPath;
     private LinearLayout approvalBannerHost;
 
-    // 3 tab root containers & bottom flat nav bar
+    // 4 tab root containers & bottom flat nav bar
     private int activeTab = TAB_STREAM;
     private View streamView;
+    private View projectsView;
     private View overviewView;
     private View termView;
+    private ProjectsController projectsCtrl;
     private LinearLayout bottomChrome;
     private LinearLayout tabBar;
-    private final TextView[] tabButtons = new TextView[3];
+    private final TextView[] tabButtons = new TextView[4];
 
     // Stream tab (flat terminal flow)
     private ScrollView streamScroll;
@@ -103,6 +106,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private TextView activityLabel;
     private EditText composerInput;
     private TextView sendBtn;
+    private TextView stopBtn;
     private TextView legacyBanner;
 
     private final List<StreamBlock> streamBlocks = new ArrayList<>();
@@ -191,6 +195,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     };
 
+    private final Runnable projectsPollTick = new Runnable() {
+        @Override
+        public void run() {
+            if (connected && !legacyServerMode && activeTab == TAB_PROJECTS && projectsCtrl != null) {
+                projectsCtrl.refreshCurrent();
+                mainHandler.postDelayed(this, 3000);
+            }
+        }
+    };
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -227,10 +241,23 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         streamView = buildStreamTab();
+        projectsCtrl = new ProjectsController(this, new ProjectsController.Host() {
+            @Override
+            public void sendAction(JSONObject action, String reqKind) {
+                sendAttachAction(action, reqKind);
+            }
+            @Override
+            public void toast(String msg) {
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+        projectsView = projectsCtrl.getView();
         overviewView = buildOverviewTab();
         termView = buildTermTab();
 
         contentHost.addView(streamView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        contentHost.addView(projectsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         contentHost.addView(overviewView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -292,6 +319,15 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     }
 
     @Override
+    public void onBackPressed() {
+        if (activeTab == TAB_PROJECTS && projectsCtrl != null && projectsCtrl.isInDetail()) {
+            projectsCtrl.closeDetail();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
         NativeBridge.nativeDisconnect();
@@ -339,17 +375,18 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(AsciiUi.BG_TERM);
-        bar.setPadding(dp(10), dp(7), dp(10), dp(7));
+        bar.setPadding(dp(8), dp(7), dp(8), dp(7));
 
-        String[] labels = {"Stream", "Overview", "Term"};
-        for (int i = 0; i < 3; i++) {
+        String[] labels = {"Stream", "Projects", "Overview", "Term"};
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             TextView btn = AsciiUi.statefulButton(
                     this, labels[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                    13f, 8, 9, () -> switchTab(idx));
+                    12f, 4, 9, () -> switchTab(idx));
+            btn.setSingleLine(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-            if (i < 2) lp.rightMargin = dp(6);
+            if (i < 3) lp.rightMargin = dp(5);
             btn.setLayoutParams(lp);
             tabButtons[i] = btn;
             bar.addView(btn);
@@ -360,16 +397,21 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private void switchTab(int tab) {
         activeTab = tab;
         streamView.setVisibility(tab == TAB_STREAM ? View.VISIBLE : View.GONE);
+        projectsView.setVisibility(tab == TAB_PROJECTS ? View.VISIBLE : View.GONE);
         overviewView.setVisibility(tab == TAB_OVERVIEW ? View.VISIBLE : View.GONE);
         termView.setVisibility(tab == TAB_TERM ? View.VISIBLE : View.GONE);
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             boolean sel = (i == tab);
             AsciiUi.styleFlatButton(this, tabButtons[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel);
         }
 
         mainHandler.removeCallbacks(overviewPollTick);
-        if (tab == TAB_OVERVIEW && connected && !legacyServerMode) {
+        mainHandler.removeCallbacks(projectsPollTick);
+        if (tab == TAB_PROJECTS && connected && !legacyServerMode && projectsCtrl != null) {
+            projectsCtrl.refreshCurrent();
+            mainHandler.postDelayed(projectsPollTick, 3000);
+        } else if (tab == TAB_OVERVIEW && connected && !legacyServerMode) {
             requestOverviewSnapshot();
             mainHandler.postDelayed(overviewPollTick, 2500);
         } else if (tab == TAB_TERM) {
@@ -419,52 +461,23 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         streamScroll.addView(streamFeed);
         col.addView(streamScroll);
 
-        // Live working line + Stop button
+        // Live working status line
         activityStrip = new LinearLayout(this);
         activityStrip.setOrientation(LinearLayout.HORIZONTAL);
         activityStrip.setGravity(Gravity.CENTER_VERTICAL);
         activityStrip.setBackgroundColor(AsciiUi.BG_TERM);
-        activityStrip.setPadding(dp(12), dp(6), dp(12), dp(6));
+        activityStrip.setPadding(dp(12), dp(5), dp(12), dp(5));
         activityStrip.setVisibility(View.GONE);
 
         activityLabel = AsciiUi.monoText(this, "⠋ working…", AsciiUi.FG_GREEN, 12.5f, false);
         activityLabel.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         activityStrip.addView(activityLabel);
-
-        TextView stopBtn = AsciiUi.flatButton(
-                this, "stop", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
-                12f, 10, 5, this::sendInterrupt);
-        activityStrip.addView(stopBtn);
         col.addView(activityStrip);
 
         col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        // Quick '/' command strip
-        HorizontalScrollView slashScroll = new HorizontalScrollView(this);
-        slashScroll.setHorizontalScrollBarEnabled(false);
-        slashScroll.setBackgroundColor(AsciiUi.BG_TERM);
-        slashScroll.setPadding(dp(10), dp(6), dp(10), dp(6));
-
-        LinearLayout slashRow = new LinearLayout(this);
-        slashRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] cmds = {"/status", "/mode ", "/machine ", "/browser ", "/loop ", "/sleep ", "/compact", "/help"};
-        for (String cmd : cmds) {
-            final String c = cmd;
-            TextView chip = AsciiUi.flatButton(
-                    this, c.trim(), AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                    11.5f, 9, 5, () -> onSlashChipTap(c));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(6);
-            chip.setLayoutParams(lp);
-            slashRow.addView(chip);
-        }
-        slashScroll.addView(slashRow);
-        col.addView(slashScroll);
-        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
-
-        // Flat terminal prompt composer
+        // Flat terminal prompt composer: > [input] [↑] [■]
         LinearLayout composer = new LinearLayout(this);
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(Gravity.BOTTOM);
@@ -494,8 +507,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         composer.addView(composerInput);
 
         sendBtn = AsciiUi.statefulButton(
-                this, "send", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
-                13f, 14, 9, () -> submitComposer(false));
+                this, "↑", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                16f, 14, 7, () -> submitComposer(false));
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sLp.rightMargin = dp(6);
+        sendBtn.setLayoutParams(sLp);
         sendBtn.setOnLongClickListener(v -> {
             if (turnActive) {
                 submitComposer(true);
@@ -505,23 +522,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         });
         composer.addView(sendBtn);
 
+        stopBtn = AsciiUi.statefulButton(
+                this, "■", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                15f, 13, 8, this::sendInterrupt);
+        composer.addView(stopBtn);
+
         col.addView(composer);
         return col;
-    }
-
-    private void onSlashChipTap(String cmd) {
-        String cur = composerInput.getText().toString();
-        if (cur.trim().equals(cmd.trim()) && !cmd.endsWith(" ")) {
-            submitComposer(false);
-            return;
-        }
-        composerInput.setText(cmd);
-        composerInput.setSelection(cmd.length());
-        composerInput.requestFocus();
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.showSoftInput(composerInput, InputMethodManager.SHOW_IMPLICIT);
-        }
     }
 
     private void submitComposer(boolean steerNow) {
@@ -566,12 +573,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     }
 
     private void refreshComposerMode() {
+        sendBtn.setText("↑");
         if (turnActive) {
-            sendBtn.setText("steer");
             AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_WHITE, AsciiUi.FG_WHITE, true);
+            AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_RED, AsciiUi.FG_RED, false);
         } else {
-            sendBtn.setText("send");
             AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true);
+            AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false);
         }
     }
 
@@ -1256,35 +1264,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         ovMcpHost.addView(AsciiUi.monoText(this, "  loading…", AsciiUi.FG_MUTED, 12.5f, false));
         col.addView(ovMcpHost);
 
-        // Quick actions footer
-        col.addView(makeOverviewDivider());
-        LinearLayout actRow = new LinearLayout(this);
-        actRow.setOrientation(LinearLayout.HORIZONTAL);
-        actRow.setPadding(0, dp(10), 0, 0);
-
-        TextView refBtn = AsciiUi.flatButton(
-                this, "sync", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
-                12.5f, 8, 9, this::requestOverviewSnapshot);
-        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp1.rightMargin = dp(8);
-        refBtn.setLayoutParams(lp1);
-        actRow.addView(refBtn);
-
-        TextView compactBtn = AsciiUi.flatButton(
-                this, "/compact", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                12.5f, 8, 9, () -> sendOverviewCommand("/compact"));
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp2.rightMargin = dp(8);
-        compactBtn.setLayoutParams(lp2);
-        actRow.addView(compactBtn);
-
-        TextView sleepBtn = AsciiUi.flatButton(
-                this, "/sleep", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                12.5f, 8, 9, () -> sendOverviewCommand("/sleep"));
-        sleepBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        actRow.addView(sleepBtn);
-        col.addView(actRow);
-
         scroll.addView(col);
         return scroll;
     }
@@ -1445,6 +1424,26 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             }
         }
         sendOverviewCommand("/browser " + modes[idx]);
+    }
+
+    private void sendAttachAction(JSONObject action, String reqKind) {
+        if (!connected || legacyServerMode) {
+            if ("project_mut".equals(reqKind)) {
+                Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        try {
+            long id = nextReqId.getAndIncrement();
+            JSONObject act = new JSONObject();
+            act.put("id", id);
+            act.put("action", action);
+            JSONObject payload = new JSONObject();
+            payload.put("Act", act);
+            pendingReqKind.put(id, reqKind);
+            NativeBridge.nativeSendAttachJson(payload.toString());
+        } catch (Exception ignored) {
+        }
     }
 
     private void requestOverviewSnapshot() {
@@ -2032,12 +2031,25 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                                     applyOverviewSnapshot(pair.optJSONObject(0));
                                 }
                             }
+                        } else if ("projects_list".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleListJson(okText);
+                        } else if ("projects_detail".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleDetailJson(okText);
+                        } else if ("project_mut".equals(kind)) {
+                            if (!okText.isEmpty()) Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
+                            if (projectsCtrl != null) {
+                                mainHandler.postDelayed(() -> projectsCtrl.refreshCurrent(), 250);
+                            }
                         } else if ("approve".equals(kind) || "deny".equals(kind)) {
                             Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
                         }
                     } else if (acted.has("Err")) {
                         String err = acted.optString("Err", "error");
-                        Toast.makeText(this, "error: " + err, Toast.LENGTH_SHORT).show();
+                        if ("projects_list".equals(kind) || "projects_detail".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleError(err);
+                        } else {
+                            Toast.makeText(this, "error: " + err, Toast.LENGTH_SHORT).show();
+                        }
                     }
                 }
             }
@@ -2069,6 +2081,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     headerPath.setTextColor(AsciiUi.FG_GREEN);
                     if (activeTab == TAB_TERM) {
                         ensureTermStreamOpen();
+                    } else if (activeTab == TAB_PROJECTS && projectsCtrl != null) {
+                        projectsCtrl.refreshCurrent();
+                        mainHandler.removeCallbacks(projectsPollTick);
+                        mainHandler.postDelayed(projectsPollTick, 3000);
                     } else if (activeTab == TAB_OVERVIEW) {
                         requestOverviewSnapshot();
                         mainHandler.removeCallbacks(overviewPollTick);
