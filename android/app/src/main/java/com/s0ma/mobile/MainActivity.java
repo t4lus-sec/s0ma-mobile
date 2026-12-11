@@ -320,8 +320,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     @Override
     public void onBackPressed() {
-        if (activeTab == TAB_PROJECTS && projectsCtrl != null && projectsCtrl.isInDetail()) {
-            projectsCtrl.closeDetail();
+        if (activeTab == TAB_PROJECTS && projectsCtrl != null && projectsCtrl.handleBack()) {
             return;
         }
         super.onBackPressed();
@@ -2032,10 +2031,14 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                                 }
                             }
                         } else if ("projects_list".equals(kind)) {
-                            if (projectsCtrl != null) projectsCtrl.handleListJson(okText);
+                            if (projectsCtrl != null) projectsCtrl.handleBoardsListJson(okText);
                         } else if ("projects_detail".equals(kind)) {
-                            if (projectsCtrl != null) projectsCtrl.handleDetailJson(okText);
-                        } else if ("project_mut".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleBoardDetailJson(okText);
+                        } else if ("projects_tree_list".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleTreeListJson(okText);
+                        } else if ("projects_tree_read".equals(kind)) {
+                            if (projectsCtrl != null) projectsCtrl.handleFileReadJson(okText);
+                        } else if ("projects_tree_mut".equals(kind) || "project_mut".equals(kind)) {
                             if (!okText.isEmpty()) Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
                             if (projectsCtrl != null) {
                                 mainHandler.postDelayed(() -> projectsCtrl.refreshCurrent(), 250);
@@ -2045,8 +2048,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                         }
                     } else if (acted.has("Err")) {
                         String err = acted.optString("Err", "error");
-                        if ("projects_list".equals(kind) || "projects_detail".equals(kind)) {
-                            if (projectsCtrl != null) projectsCtrl.handleError(err);
+                        if (kind != null && kind.startsWith("projects_")) {
+                            if (projectsCtrl != null) projectsCtrl.handleError(kind, err);
                         } else {
                             Toast.makeText(this, "error: " + err, Toast.LENGTH_SHORT).show();
                         }

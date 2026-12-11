@@ -20,11 +20,17 @@ import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 /**
- * Mobile-friendly flat terminal Projects tab (`Stream | Projects | Overview | Term`).
- * Mirrors s0ma's `Alt+P` Projects workflow (open / review / verification / complete / archived)
- * with list -> detail drill-down, reports, board tree (leads/findings/hints), review notes,
- * verification reports, delivered files, and full workflow stage transitions.
+ * Full mobile Projects tab (`Alt+P` parity):
+ * - Interactive directory tree (`projects/`): folders, index.md, .md pages, .board items, .audit, files
+ * - Native Markdown renderer + inline full-screen Markdown editor (`edit` / `save` / `raw`)
+ * - Click directly into any `.board` item from the tree (or stage tabs) for full board view:
+ *   rendered reports, board tree (leads/findings/hints), review notes, verification, files, and stage moves.
  */
 final class ProjectsController {
 
@@ -33,34 +39,73 @@ final class ProjectsController {
         void toast(String msg);
     }
 
-    private static final String[] STAGE_KEYS = {"open", "review", "verification", "complete", "archived"};
-    private static final String[] STAGE_LABELS = {"open", "review", "verify", "done", "arch"};
+    // Top subtabs matching desktop Alt+P: tree, open, review, verify, done
+    private static final String[] TOP_KEYS = {"tree", "open", "review", "verification", "complete"};
+    private static final String[] TOP_LABELS = {"tree", "open", "review", "verify", "done"};
     private static final String[] SECTION_KEYS = {"reports", "board", "notes", "verify", "files"};
+
+    private static final int MODE_BROWSE = 0;
+    private static final int MODE_BOARD_DETAIL = 1;
+    private static final int MODE_FILE_VIEW = 2;
 
     private final Context ctx;
     private final Host host;
 
     private final LinearLayout root;
 
-    // List mode views
-    private final LinearLayout listModeContainer;
-    private final TextView[] stageBtns = new TextView[STAGE_KEYS.length];
-    private final LinearLayout listBody;
+    // ── Mode 0: Browse (Tree + Stage Tabs) ──
+    private final LinearLayout browseContainer;
+    private final TextView[] topBtns = new TextView[TOP_KEYS.length];
+    private final LinearLayout treeToolbar;
+    private final TextView archivedToggleBtn;
+    private final LinearLayout browseBody;
 
-    // Detail mode views
-    private final LinearLayout detailModeContainer;
+    // ── Mode 1: Board Detail ──
+    private final LinearLayout boardDetailContainer;
     private final TextView detailTitle;
     private final TextView detailSub;
     private final TextView[] sectionBtns = new TextView[SECTION_KEYS.length];
     private final LinearLayout detailBody;
     private final LinearLayout detailActionBar;
 
+    // ── Mode 2: Markdown File Viewer & Editor ──
+    private final LinearLayout fileContainer;
+    private final TextView fileTitle;
+    private final TextView filePathSub;
+    private final TextView rawToggleBtn;
+    private final TextView editToggleBtn;
+    private final ScrollView fileViewScroll;
+    private final LinearLayout fileRenderHost;
+    private final LinearLayout fileEditorHost;
+    private final EditText fileEditorInput;
+
     // State
-    private int activeStageIdx = 0;
+    private int uiMode = MODE_BROWSE;
+    private int activeTopIdx = 0; // 0 = tree
     private int activeSectionIdx = 0;
-    private JSONObject lastListJson = null;
+
+    // Tree state
+    private final Set<String> openFolders = new HashSet<>();
+    private boolean treeInitialized = false;
+    private boolean showArchived = false;
+    private JSONArray lastTreeNodes = null;
+
+    // Boards stage list state
+    private JSONObject lastBoardsJson = null;
+
+    // Active board detail state
     private String selectedBoardName = null;
     private JSONObject lastDetailJson = null;
+
+    // Active markdown file state
+    private String openFileRel = null;
+    private String openFileDisplayRel = null;
+    private String openFileName = "";
+    private String openFileContent = "";
+    private boolean openFileIsMarkdown = true;
+    private boolean openFileEditable = true;
+    private boolean fileRawMode = false;
+    private boolean fileEditing = false;
 
     ProjectsController(Context ctx, Host host) {
         this.ctx = ctx;
@@ -70,52 +115,85 @@ final class ProjectsController {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(AsciiUi.BG_TERM);
 
-        // ── LIST MODE ──
-        listModeContainer = new LinearLayout(ctx);
-        listModeContainer.setOrientation(LinearLayout.VERTICAL);
-        listModeContainer.setLayoutParams(new LinearLayout.LayoutParams(
+        // ════════════════════ MODE 0: BROWSE (TREE + STAGES) ════════════════════
+        browseContainer = new LinearLayout(ctx);
+        browseContainer.setOrientation(LinearLayout.VERTICAL);
+        browseContainer.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        HorizontalScrollView stageScroll = new HorizontalScrollView(ctx);
-        stageScroll.setHorizontalScrollBarEnabled(false);
-        stageScroll.setBackgroundColor(AsciiUi.BG_TERM);
-        stageScroll.setPadding(dp(10), dp(8), dp(10), dp(8));
+        HorizontalScrollView topScroll = new HorizontalScrollView(ctx);
+        topScroll.setHorizontalScrollBarEnabled(false);
+        topScroll.setBackgroundColor(AsciiUi.BG_TERM);
+        topScroll.setPadding(dp(10), dp(7), dp(10), dp(7));
 
-        LinearLayout stageRow = new LinearLayout(ctx);
-        stageRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < STAGE_KEYS.length; i++) {
+        LinearLayout topRow = new LinearLayout(ctx);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < TOP_KEYS.length; i++) {
             final int idx = i;
             TextView b = AsciiUi.statefulButton(
-                    ctx, STAGE_LABELS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == 0,
-                    12f, 10, 6, () -> selectStage(idx));
+                    ctx, TOP_LABELS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == 0,
+                    12f, 10, 6, () -> selectTopTab(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i < STAGE_KEYS.length - 1) lp.rightMargin = dp(6);
+            if (i < TOP_KEYS.length - 1) lp.rightMargin = dp(6);
             b.setLayoutParams(lp);
-            stageBtns[i] = b;
-            stageRow.addView(b);
+            topBtns[i] = b;
+            topRow.addView(b);
         }
-        stageScroll.addView(stageRow);
-        listModeContainer.addView(stageScroll);
-        listModeContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+        topScroll.addView(topRow);
+        browseContainer.addView(topScroll);
+        browseContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
 
-        ScrollView listScroll = new ScrollView(ctx);
-        listScroll.setBackgroundColor(AsciiUi.BG_TERM);
-        listScroll.setLayoutParams(new LinearLayout.LayoutParams(
+        // Tree toolbar (+ project, + page, archived)
+        treeToolbar = new LinearLayout(ctx);
+        treeToolbar.setOrientation(LinearLayout.HORIZONTAL);
+        treeToolbar.setGravity(Gravity.CENTER_VERTICAL);
+        treeToolbar.setBackgroundColor(AsciiUi.BG_TERM);
+        treeToolbar.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        TextView newProjBtn = AsciiUi.flatButton(
+                ctx, "+ project", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                11f, 8, 4, () -> promptText("new project", "project folder name…",
+                        name -> sendTreeOp(makeTreeObj("CreateFolder", "parent", "", "name", name), "projects_tree_mut")));
+        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbLp.rightMargin = dp(6);
+        newProjBtn.setLayoutParams(tbLp);
+        treeToolbar.addView(newProjBtn);
+
+        TextView newPageBtn = AsciiUi.flatButton(
+                ctx, "+ page", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                11f, 8, 4, () -> promptNewPage(""));
+        newPageBtn.setLayoutParams(new LinearLayout.LayoutParams(tbLp));
+        treeToolbar.addView(newPageBtn);
+
+        View spacer = new View(ctx);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        treeToolbar.addView(spacer);
+
+        archivedToggleBtn = AsciiUi.statefulButton(
+                ctx, "archived", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                11f, 8, 4, this::toggleShowArchived);
+        treeToolbar.addView(archivedToggleBtn);
+        browseContainer.addView(treeToolbar);
+
+        ScrollView browseScroll = new ScrollView(ctx);
+        browseScroll.setBackgroundColor(AsciiUi.BG_TERM);
+        browseScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
-        listBody = new LinearLayout(ctx);
-        listBody.setOrientation(LinearLayout.VERTICAL);
-        listBody.setPadding(dp(12), dp(8), dp(12), dp(16));
-        listBody.addView(AsciiUi.monoText(ctx, "loading projects…", AsciiUi.FG_MUTED, 12.5f, false));
-        listScroll.addView(listBody);
-        listModeContainer.addView(listScroll);
+        browseBody = new LinearLayout(ctx);
+        browseBody.setOrientation(LinearLayout.VERTICAL);
+        browseBody.setPadding(dp(10), dp(6), dp(10), dp(18));
+        browseBody.addView(AsciiUi.monoText(ctx, "loading projects…", AsciiUi.FG_MUTED, 12.5f, false));
+        browseScroll.addView(browseBody);
+        browseContainer.addView(browseScroll);
 
-        // ── DETAIL MODE ──
-        detailModeContainer = new LinearLayout(ctx);
-        detailModeContainer.setOrientation(LinearLayout.VERTICAL);
-        detailModeContainer.setLayoutParams(new LinearLayout.LayoutParams(
+        // ════════════════════ MODE 1: BOARD DETAIL ════════════════════
+        boardDetailContainer = new LinearLayout(ctx);
+        boardDetailContainer.setOrientation(LinearLayout.VERTICAL);
+        boardDetailContainer.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        detailModeContainer.setVisibility(View.GONE);
+        boardDetailContainer.setVisibility(View.GONE);
 
         LinearLayout detailHdr = new LinearLayout(ctx);
         detailHdr.setOrientation(LinearLayout.HORIZONTAL);
@@ -124,7 +202,7 @@ final class ProjectsController {
 
         TextView backBtn = AsciiUi.flatButton(
                 ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                14f, 10, 5, this::closeDetail);
+                14f, 10, 5, this::closeBoardDetail);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bLp.rightMargin = dp(10);
@@ -141,9 +219,8 @@ final class ProjectsController {
         titleCol.addView(detailTitle);
         titleCol.addView(detailSub);
         detailHdr.addView(titleCol);
-
-        detailModeContainer.addView(detailHdr);
-        detailModeContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+        boardDetailContainer.addView(detailHdr);
+        boardDetailContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
 
         HorizontalScrollView secScroll = new HorizontalScrollView(ctx);
         secScroll.setHorizontalScrollBarEnabled(false);
@@ -165,8 +242,8 @@ final class ProjectsController {
             secRow.addView(b);
         }
         secScroll.addView(secRow);
-        detailModeContainer.addView(secScroll);
-        detailModeContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+        boardDetailContainer.addView(secScroll);
+        boardDetailContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
 
         ScrollView detailScroll = new ScrollView(ctx);
         detailScroll.setBackgroundColor(AsciiUi.BG_TERM);
@@ -176,9 +253,9 @@ final class ProjectsController {
         detailBody.setOrientation(LinearLayout.VERTICAL);
         detailBody.setPadding(dp(12), dp(10), dp(12), dp(16));
         detailScroll.addView(detailBody);
-        detailModeContainer.addView(detailScroll);
+        boardDetailContainer.addView(detailScroll);
 
-        detailModeContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+        boardDetailContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
 
         HorizontalScrollView actScroll = new HorizontalScrollView(ctx);
         actScroll.setHorizontalScrollBarEnabled(false);
@@ -187,37 +264,197 @@ final class ProjectsController {
         detailActionBar = new LinearLayout(ctx);
         detailActionBar.setOrientation(LinearLayout.HORIZONTAL);
         actScroll.addView(detailActionBar);
-        detailModeContainer.addView(actScroll);
+        boardDetailContainer.addView(actScroll);
 
-        root.addView(listModeContainer);
-        root.addView(detailModeContainer);
+        // ════════════════════ MODE 2: MARKDOWN VIEWER & EDITOR ════════════════════
+        fileContainer = new LinearLayout(ctx);
+        fileContainer.setOrientation(LinearLayout.VERTICAL);
+        fileContainer.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        fileContainer.setVisibility(View.GONE);
+
+        LinearLayout fileHdr = new LinearLayout(ctx);
+        fileHdr.setOrientation(LinearLayout.HORIZONTAL);
+        fileHdr.setGravity(Gravity.CENTER_VERTICAL);
+        fileHdr.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        TextView fileBackBtn = AsciiUi.flatButton(
+                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                14f, 10, 5, this::onFileBackPressed);
+        LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fbLp.rightMargin = dp(8);
+        fileBackBtn.setLayoutParams(fbLp);
+        fileHdr.addView(fileBackBtn);
+
+        LinearLayout fTitleCol = new LinearLayout(ctx);
+        fTitleCol.setOrientation(LinearLayout.VERTICAL);
+        fTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        fileTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 13.5f, true);
+        fileTitle.setSingleLine(true);
+        filePathSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11f, false);
+        filePathSub.setSingleLine(true);
+        fTitleCol.addView(fileTitle);
+        fTitleCol.addView(filePathSub);
+        fileHdr.addView(fTitleCol);
+
+        rawToggleBtn = AsciiUi.statefulButton(
+                ctx, "raw", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                11.5f, 9, 5, this::toggleFileRawMode);
+        LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rtLp.leftMargin = dp(6);
+        rawToggleBtn.setLayoutParams(rtLp);
+        fileHdr.addView(rawToggleBtn);
+
+        editToggleBtn = AsciiUi.statefulButton(
+                ctx, "edit", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                11.5f, 10, 5, this::toggleFileEditMode);
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        etLp.leftMargin = dp(6);
+        editToggleBtn.setLayoutParams(etLp);
+        fileHdr.addView(editToggleBtn);
+
+        fileContainer.addView(fileHdr);
+        fileContainer.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+
+        // Viewer body (Markdown rendered or raw)
+        fileViewScroll = new ScrollView(ctx);
+        fileViewScroll.setBackgroundColor(AsciiUi.BG_TERM);
+        fileViewScroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        fileRenderHost = new LinearLayout(ctx);
+        fileRenderHost.setOrientation(LinearLayout.VERTICAL);
+        fileRenderHost.setPadding(dp(14), dp(12), dp(14), dp(22));
+        fileViewScroll.addView(fileRenderHost);
+        fileContainer.addView(fileViewScroll);
+
+        // Full-screen flat Markdown Editor
+        fileEditorHost = new LinearLayout(ctx);
+        fileEditorHost.setOrientation(LinearLayout.VERTICAL);
+        fileEditorHost.setBackgroundColor(AsciiUi.BG_TERM);
+        fileEditorHost.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        fileEditorHost.setVisibility(View.GONE);
+
+        fileEditorInput = new EditText(ctx);
+        fileEditorInput.setBackgroundColor(AsciiUi.BG_TERM);
+        fileEditorInput.setTextColor(AsciiUi.FG_TEXT);
+        fileEditorInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        fileEditorInput.setTypeface(Typeface.MONOSPACE);
+        fileEditorInput.setGravity(Gravity.TOP | Gravity.START);
+        fileEditorInput.setLineSpacing(0f, 1.3f);
+        fileEditorInput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        fileEditorInput.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        fileEditorInput.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+        fileEditorHost.addView(fileEditorInput);
+        fileEditorHost.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+
+        LinearLayout edBar = new LinearLayout(ctx);
+        edBar.setOrientation(LinearLayout.HORIZONTAL);
+        edBar.setPadding(dp(10), dp(7), dp(10), dp(7));
+
+        TextView edCancel = AsciiUi.flatButton(
+                ctx, "cancel", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                12.5f, 10, 8, () -> setFileEditing(false));
+        LinearLayout.LayoutParams ecLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        ecLp.rightMargin = dp(8);
+        edCancel.setLayoutParams(ecLp);
+        edBar.addView(edCancel);
+
+        TextView edSave = AsciiUi.flatButton(
+                ctx, "save", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                12.5f, 10, 8, this::saveEditedFile);
+        edSave.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+        edBar.addView(edSave);
+        fileEditorHost.addView(edBar);
+        fileContainer.addView(fileEditorHost);
+
+        root.addView(browseContainer);
+        root.addView(boardDetailContainer);
+        root.addView(fileContainer);
     }
 
     View getView() {
         return root;
     }
 
-    boolean isInDetail() {
-        return selectedBoardName != null;
+    /** Handle Android back button/gesture cleanly within Projects hierarchy. */
+    boolean handleBack() {
+        if (uiMode == MODE_FILE_VIEW) {
+            onFileBackPressed();
+            return true;
+        }
+        if (uiMode == MODE_BOARD_DETAIL) {
+            closeBoardDetail();
+            return true;
+        }
+        return false;
     }
 
-    void closeDetail() {
-        selectedBoardName = null;
-        lastDetailJson = null;
-        detailModeContainer.setVisibility(View.GONE);
-        listModeContainer.setVisibility(View.VISIBLE);
-        requestList();
+    private void setUiMode(int mode) {
+        uiMode = mode;
+        browseContainer.setVisibility(mode == MODE_BROWSE ? View.VISIBLE : View.GONE);
+        boardDetailContainer.setVisibility(mode == MODE_BOARD_DETAIL ? View.VISIBLE : View.GONE);
+        fileContainer.setVisibility(mode == MODE_FILE_VIEW ? View.VISIBLE : View.GONE);
     }
 
     void refreshCurrent() {
-        if (selectedBoardName != null) {
-            requestDetail(selectedBoardName);
-        } else {
-            requestList();
+        if (uiMode == MODE_FILE_VIEW) {
+            // Never clobber unsaved edits while user is typing in the editor
+            if (!fileEditing && openFileDisplayRel != null) {
+                requestReadFile(openFileDisplayRel);
+            }
+            return;
+        }
+        if (uiMode == MODE_BOARD_DETAIL && selectedBoardName != null) {
+            requestBoardDetail(selectedBoardName);
+            return;
+        }
+        requestTreeList();
+        requestBoardsList();
+    }
+
+    // ------------------------------------------------------------------ Requests to primary s0ma
+
+    void requestTreeList() {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("show_archived", showArchived);
+            JSONObject op = new JSONObject();
+            op.put("List", inner);
+            sendTreeOp(op, "projects_tree_list");
+        } catch (Exception ignored) {
         }
     }
 
-    void requestList() {
+    private void requestReadFile(String rel) {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("rel", rel);
+            JSONObject op = new JSONObject();
+            op.put("Read", inner);
+            sendTreeOp(op, "projects_tree_read");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendTreeOp(JSONObject op, String reqKind) {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("op", op);
+            JSONObject action = new JSONObject();
+            action.put("ProjectTree", inner);
+            host.sendAction(action, reqKind);
+        } catch (Exception ignored) {
+        }
+    }
+
+    void requestBoardsList() {
         try {
             JSONObject inner = new JSONObject();
             inner.put("board", JSONObject.NULL);
@@ -228,7 +465,7 @@ final class ProjectsController {
         }
     }
 
-    void requestDetail(String boardName) {
+    void requestBoardDetail(String boardName) {
         try {
             JSONObject inner = new JSONObject();
             inner.put("board", boardName);
@@ -239,91 +476,353 @@ final class ProjectsController {
         }
     }
 
-    void handleListJson(String rawJson) {
+    // ------------------------------------------------------------------ Response Handlers
+
+    void handleTreeListJson(String rawJson) {
         try {
-            lastListJson = new JSONObject(rawJson);
-            updateStageCounts();
-            renderList();
+            JSONObject obj = new JSONObject(rawJson);
+            lastTreeNodes = obj.optJSONArray("nodes");
+            if (!treeInitialized && lastTreeNodes != null) {
+                treeInitialized = true;
+                // Auto-expand top-level projects on first load so the tree feels alive immediately
+                for (int i = 0; i < lastTreeNodes.length(); i++) {
+                    JSONObject n = lastTreeNodes.optJSONObject(i);
+                    if (n != null && "project".equals(n.optString("kind", ""))) {
+                        openFolders.add(n.optString("rel", ""));
+                    }
+                }
+            }
+            if (uiMode == MODE_BROWSE && activeTopIdx == 0) {
+                renderTree();
+            }
         } catch (Exception ignored) {
         }
     }
 
-    void handleDetailJson(String rawJson) {
+    void handleFileReadJson(String rawJson) {
+        try {
+            JSONObject obj = new JSONObject(rawJson);
+            openFileRel = obj.optString("rel", openFileRel);
+            openFileDisplayRel = obj.optString("display_rel", openFileRel);
+            openFileName = obj.optString("name", openFileRel);
+            openFileContent = obj.optString("content", "");
+            openFileIsMarkdown = obj.optBoolean("is_markdown", true);
+            openFileEditable = obj.optBoolean("editable", false);
+
+            fileTitle.setText(openFileName);
+            filePathSub.setText(openFileRel);
+            rawToggleBtn.setVisibility(openFileIsMarkdown ? View.VISIBLE : View.GONE);
+            editToggleBtn.setVisibility(openFileEditable ? View.VISIBLE : View.GONE);
+            if (!fileEditing) {
+                renderFileBody();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void handleBoardsListJson(String rawJson) {
+        try {
+            lastBoardsJson = new JSONObject(rawJson);
+            updateTopTabCounts();
+            if (uiMode == MODE_BROWSE && activeTopIdx > 0) {
+                renderBoardsStageList();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void handleBoardDetailJson(String rawJson) {
         try {
             lastDetailJson = new JSONObject(rawJson);
-            renderDetail();
+            renderBoardDetail();
         } catch (Exception ignored) {
         }
     }
 
-    void handleError(String err) {
-        if (selectedBoardName == null && lastListJson == null) {
-            listBody.removeAllViews();
-            listBody.addView(AsciiUi.monoText(
+    void handleError(String reqKind, String err) {
+        if ("projects_tree_read".equals(reqKind) && uiMode == MODE_FILE_VIEW) {
+            fileRenderHost.removeAllViews();
+            fileRenderHost.addView(AsciiUi.monoText(ctx, "error: " + err, AsciiUi.FG_RED, 13f, false));
+        } else if (uiMode == MODE_BROWSE && lastTreeNodes == null && lastBoardsJson == null) {
+            browseBody.removeAllViews();
+            browseBody.addView(AsciiUi.monoText(
                     ctx,
-                    "projects unavailable: " + err + "\n\nrestart workstation s0ma if newly updated.",
+                    "projects unavailable: " + err + "\n\nrestart workstation s0ma to enable directory tree & markdown editor.",
                     AsciiUi.FG_MUTED, 12.5f, false));
+        } else {
+            host.toast("error: " + err);
         }
     }
 
-    private void selectStage(int idx) {
-        activeStageIdx = idx;
-        for (int i = 0; i < stageBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, stageBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
-        }
-        renderList();
+    // ------------------------------------------------------------------ Mode 0: Tree & Stage Browse
+
+    private void toggleShowArchived() {
+        showArchived = !showArchived;
+        AsciiUi.styleFlatButton(ctx, archivedToggleBtn,
+                showArchived ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT,
+                showArchived ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT,
+                showArchived);
+        requestTreeList();
     }
 
-    private void selectSection(int idx) {
-        activeSectionIdx = idx;
-        for (int i = 0; i < sectionBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
+    private void selectTopTab(int idx) {
+        activeTopIdx = idx;
+        for (int i = 0; i < topBtns.length; i++) {
+            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
         }
-        renderDetailSection();
+        treeToolbar.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        if (idx == 0) {
+            renderTree();
+            requestTreeList();
+        } else {
+            renderBoardsStageList();
+            requestBoardsList();
+        }
     }
 
-    private void openBoard(String name, String stage) {
-        selectedBoardName = name;
-        lastDetailJson = null;
-        detailTitle.setText(name);
-        detailSub.setText("loading…");
-        detailBody.removeAllViews();
-        detailBody.addView(AsciiUi.monoText(ctx, "loading project…", AsciiUi.FG_MUTED, 12.5f, false));
-        detailActionBar.removeAllViews();
-
-        // Pick default section matching OG projects_view.rs
-        if ("working".equals(stage)) activeSectionIdx = 1; // board
-        else if ("verification".equals(stage)) activeSectionIdx = 3; // verify
-        else activeSectionIdx = 0; // reports
-        for (int i = 0; i < sectionBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeSectionIdx);
-        }
-
-        listModeContainer.setVisibility(View.GONE);
-        detailModeContainer.setVisibility(View.VISIBLE);
-        requestDetail(name);
-    }
-
-    private void updateStageCounts() {
-        if (lastListJson == null) return;
-        for (int i = 0; i < STAGE_KEYS.length; i++) {
-            JSONArray arr = lastListJson.optJSONArray(STAGE_KEYS[i]);
+    private void updateTopTabCounts() {
+        if (lastBoardsJson == null) return;
+        for (int i = 1; i < TOP_KEYS.length; i++) {
+            JSONArray arr = lastBoardsJson.optJSONArray(TOP_KEYS[i]);
             int n = arr != null ? arr.length() : 0;
-            stageBtns[i].setText(n > 0 ? STAGE_LABELS[i] + " " + n : STAGE_LABELS[i]);
-            AsciiUi.styleFlatButton(ctx, stageBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeStageIdx);
+            topBtns[i].setText(n > 0 ? TOP_LABELS[i] + " " + n : TOP_LABELS[i]);
+            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeTopIdx);
         }
     }
 
-    private void renderList() {
-        listBody.removeAllViews();
-        if (lastListJson == null) {
-            listBody.addView(AsciiUi.monoText(ctx, "loading projects…", AsciiUi.FG_MUTED, 12.5f, false));
+    private boolean isVisibleInTree(String rel) {
+        int slash = rel.indexOf('/');
+        while (slash >= 0) {
+            String ancestor = rel.substring(0, slash);
+            if (!openFolders.contains(ancestor)) return false;
+            slash = rel.indexOf('/', slash + 1);
+        }
+        return true;
+    }
+
+    private void renderTree() {
+        browseBody.removeAllViews();
+        if (lastTreeNodes == null) {
+            browseBody.addView(AsciiUi.monoText(ctx, "loading directory tree…", AsciiUi.FG_MUTED, 12.5f, false));
             return;
         }
-        String key = STAGE_KEYS[activeStageIdx];
-        JSONArray arr = lastListJson.optJSONArray(key);
+        if (lastTreeNodes.length() == 0) {
+            browseBody.addView(AsciiUi.monoText(
+                    ctx,
+                    "no projects yet.\n\ntap + project above to create one.",
+                    AsciiUi.FG_MUTED, 13f, false));
+            return;
+        }
+
+        for (int i = 0; i < lastTreeNodes.length(); i++) {
+            JSONObject n = lastTreeNodes.optJSONObject(i);
+            if (n == null) continue;
+            final String rel = n.optString("rel", "");
+            final String name = n.optString("name", "");
+            final String kind = n.optString("kind", "file");
+            int depth = n.optInt("depth", 0);
+            final boolean archived = n.optBoolean("archived", false);
+            boolean hasChildren = n.optBoolean("has_children", false);
+            String mark = n.optString("mark", "");
+            final String boardName = n.optString("board_name", "");
+            final String boardStage = n.optString("board_stage", "working");
+
+            if (!isVisibleInTree(rel)) continue;
+
+            boolean isFolder = "project".equals(kind) || "folder".equals(kind);
+            boolean isOpen = isFolder && openFolders.contains(rel);
+
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundColor(AsciiUi.BG_TERM);
+            row.setPadding(dp(4 + Math.min(depth, 5) * 14), dp(9), dp(2), dp(9));
+            row.setClickable(true);
+
+            // Glyph + label
+            StringBuilder lbl = new StringBuilder();
+            int fg;
+            boolean bold = false;
+            if (isFolder) {
+                lbl.append(hasChildren ? (isOpen ? "▾ " : "▸ ") : "· ");
+                lbl.append(name).append("/");
+                fg = archived ? AsciiUi.FG_MUTED : ("project".equals(kind) ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE);
+                bold = "project".equals(kind);
+            } else if ("board".equals(kind)) {
+                if (!mark.isEmpty()) lbl.append(mark).append(" ");
+                else lbl.append("▪ ");
+                lbl.append(boardName.isEmpty() ? name.replace(".board", "") : boardName);
+                fg = archived ? AsciiUi.FG_MUTED : ("[!]".equals(mark) ? AsciiUi.FG_GREEN : AsciiUi.FG_TEXT);
+                bold = "[!]".equals(mark);
+            } else if ("audit".equals(kind)) {
+                lbl.append("◇ ").append(name.replace(".audit", ""));
+                fg = AsciiUi.FG_MUTED;
+            } else {
+                lbl.append(name);
+                fg = archived ? AsciiUi.FG_MUTED : AsciiUi.FG_TEXT;
+            }
+
+            TextView tv = AsciiUi.monoText(ctx, lbl.toString(), fg, 13.5f, bold);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tv.setSingleLine(true);
+            row.addView(tv);
+
+            if (isFolder) {
+                // Quick 'md' button right on folder row to open/edit its index.md
+                TextView mdBtn = AsciiUi.flatButton(
+                        ctx, "md", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        10.5f, 7, 3, () -> openFile(rel, name + "/index.md"));
+                row.addView(mdBtn);
+
+                row.setOnClickListener(v -> {
+                    if (hasChildren) {
+                        if (openFolders.contains(rel)) openFolders.remove(rel);
+                        else openFolders.add(rel);
+                        renderTree();
+                    } else {
+                        openFile(rel, name + "/index.md");
+                    }
+                });
+            } else if ("board".equals(kind)) {
+                // Stage tag on the right + tap directly into full Board Detail View!
+                String tag = "working".equals(boardStage) ? "board" : boardStage;
+                TextView st = AsciiUi.monoText(ctx, tag, AsciiUi.FG_ACCENT, 11f, false);
+                st.setPadding(dp(6), 0, dp(2), 0);
+                row.addView(st);
+
+                final String targetBoard = boardName.isEmpty() ? name.replace(".board", "") : boardName;
+                row.setOnClickListener(v -> openBoardDetail(targetBoard, boardStage));
+            } else {
+                row.setOnClickListener(v -> openFile(rel, name));
+            }
+
+            row.setOnLongClickListener(v -> {
+                showNodeMenu(rel, name, kind, archived, boardName, boardStage);
+                return true;
+            });
+
+            browseBody.addView(row);
+        }
+    }
+
+    private void showNodeMenu(String rel, String name, String kind, boolean archived, String boardName, String boardStage) {
+        Dialog dlg = new Dialog(ctx, android.R.style.Theme_Material_Dialog_NoActionBar);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+
+        box.addView(AsciiUi.monoText(ctx, rel, AsciiUi.FG_GREEN, 13f, true));
+
+        boolean isFolder = "project".equals(kind) || "folder".equals(kind);
+        if (isFolder) {
+            Button bIdx = AsciiUi.dialogButton(ctx, "Open / Edit index.md", AsciiUi.FG_GREEN, true);
+            bIdx.setOnClickListener(v -> { dlg.dismiss(); openFile(rel, name + "/index.md"); });
+            box.addView(bIdx);
+
+            Button bSub = AsciiUi.dialogButton(ctx, "New Subfolder", AsciiUi.FG_GREEN, false);
+            bSub.setOnClickListener(v -> {
+                dlg.dismiss();
+                promptText("new folder in " + name, "folder name…",
+                        fn -> {
+                            openFolders.add(rel);
+                            sendTreeOp(makeTreeObj("CreateFolder", "parent", rel, "name", fn), "projects_tree_mut");
+                        });
+            });
+            box.addView(bSub);
+
+            Button bPg = AsciiUi.dialogButton(ctx, "New Markdown Page", AsciiUi.FG_GREEN, false);
+            bPg.setOnClickListener(v -> {
+                dlg.dismiss();
+                openFolders.add(rel);
+                promptNewPage(rel);
+            });
+            box.addView(bPg);
+        } else if ("board".equals(kind)) {
+            final String targetBoard = boardName.isEmpty() ? name.replace(".board", "") : boardName;
+            Button bOpen = AsciiUi.dialogButton(ctx, "Open Board", AsciiUi.FG_GREEN, true);
+            bOpen.setOnClickListener(v -> { dlg.dismiss(); openBoardDetail(targetBoard, boardStage); });
+            box.addView(bOpen);
+        }
+
+        Button bRen = AsciiUi.dialogButton(ctx, "Rename", AsciiUi.FG_GREEN, false);
+        bRen.setOnClickListener(v -> {
+            dlg.dismiss();
+            promptText("rename " + name, "new name…",
+                    nn -> sendTreeOp(makeTreeObj("Rename", "rel", rel, "name", nn), "projects_tree_mut"));
+        });
+        box.addView(bRen);
+
+        Button bArch = AsciiUi.dialogButton(ctx, archived ? "Unarchive" : "Archive", AsciiUi.FG_ACCENT, false);
+        bArch.setOnClickListener(v -> {
+            dlg.dismiss();
+            try {
+                JSONObject inner = new JSONObject();
+                inner.put("rel", rel);
+                inner.put("on", !archived);
+                JSONObject op = new JSONObject();
+                op.put("Archive", inner);
+                sendTreeOp(op, "projects_tree_mut");
+            } catch (Exception ignored) {}
+        });
+        box.addView(bArch);
+
+        Button bTrash = AsciiUi.dialogButton(ctx, "Move to Trash", AsciiUi.FG_RED, false);
+        bTrash.setOnClickListener(v -> {
+            dlg.dismiss();
+            confirmAction("Move '" + rel + "' to trash?", () -> {
+                try {
+                    JSONObject inner = new JSONObject();
+                    inner.put("rel", rel);
+                    JSONObject op = new JSONObject();
+                    op.put("Trash", inner);
+                    sendTreeOp(op, "projects_tree_mut");
+                } catch (Exception ignored) {}
+            });
+        });
+        box.addView(bTrash);
+
+        Button bClose = AsciiUi.dialogButton(ctx, "Cancel", AsciiUi.FG_ACCENT, false);
+        bClose.setOnClickListener(v -> dlg.dismiss());
+        box.addView(bClose);
+
+        dlg.setContentView(box);
+        Window dw = dlg.getWindow();
+        if (dw != null) {
+            dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
+    }
+
+    private void promptNewPage(String parentRel) {
+        String title = parentRel.isEmpty() ? "new markdown page" : "new page in " + parentRel;
+        promptText(title, "filename.md…", name ->
+                sendTreeOp(makeTreeObj("CreatePage", "parent", parentRel, "name", name), "projects_tree_mut"));
+    }
+
+    private JSONObject makeTreeObj(String variant, String k1, String v1, String k2, String v2) {
+        JSONObject op = new JSONObject();
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put(k1, v1);
+            inner.put(k2, v2);
+            op.put(variant, inner);
+        } catch (Exception ignored) {}
+        return op;
+    }
+
+    private void renderBoardsStageList() {
+        browseBody.removeAllViews();
+        if (lastBoardsJson == null) {
+            browseBody.addView(AsciiUi.monoText(ctx, "loading boards…", AsciiUi.FG_MUTED, 12.5f, false));
+            return;
+        }
+        String key = TOP_KEYS[activeTopIdx];
+        JSONArray arr = lastBoardsJson.optJSONArray(key);
         if (arr == null || arr.length() == 0) {
-            listBody.addView(AsciiUi.monoText(ctx, "no projects in " + key, AsciiUi.FG_MUTED, 12.5f, false));
+            browseBody.addView(AsciiUi.monoText(ctx, "no boards in " + key, AsciiUi.FG_MUTED, 12.5f, false));
             return;
         }
 
@@ -346,15 +845,15 @@ final class ProjectsController {
             row.setBackgroundColor(AsciiUi.BG_TERM);
             row.setPadding(dp(2), dp(10), dp(2), dp(10));
             row.setClickable(true);
-            row.setOnClickListener(v -> openBoard(name, stage));
+            row.setOnClickListener(v -> openBoardDetail(name, stage));
 
             LinearLayout topLine = new LinearLayout(ctx);
             topLine.setOrientation(LinearLayout.HORIZONTAL);
             topLine.setGravity(Gravity.CENTER_VERTICAL);
 
-            String nameDisplay = waiting ? "[!] " + name : name;
             TextView nameTv = AsciiUi.monoText(
-                    ctx, nameDisplay, waiting ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE, 14f, true);
+                    ctx, waiting ? "[!] " + name : name,
+                    waiting ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE, 14f, true);
             nameTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             topLine.addView(nameTv);
 
@@ -376,12 +875,141 @@ final class ProjectsController {
             if (notes > 0) meta.append(" · ").append(notes).append(notes == 1 ? " note" : " notes");
             row.addView(AsciiUi.monoText(ctx, meta.toString(), AsciiUi.FG_MUTED, 11.5f, false));
 
-            listBody.addView(row);
-            listBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
+            browseBody.addView(row);
+            browseBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
         }
     }
 
-    private void renderDetail() {
+    // ------------------------------------------------------------------ Mode 2: Markdown File Viewer & Editor
+
+    private void openFile(String rel, String displayName) {
+        openFileRel = rel;
+        openFileDisplayRel = rel;
+        openFileName = displayName;
+        openFileContent = "";
+        fileRawMode = false;
+        setFileEditing(false);
+        fileTitle.setText(displayName);
+        filePathSub.setText(rel);
+        fileRenderHost.removeAllViews();
+        fileRenderHost.addView(AsciiUi.monoText(ctx, "reading " + displayName + "…", AsciiUi.FG_MUTED, 13f, false));
+        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false);
+        setUiMode(MODE_FILE_VIEW);
+        requestReadFile(rel);
+    }
+
+    private void onFileBackPressed() {
+        if (fileEditing) {
+            setFileEditing(false);
+            return;
+        }
+        openFileRel = null;
+        openFileDisplayRel = null;
+        setUiMode(MODE_BROWSE);
+        requestTreeList();
+    }
+
+    private void toggleFileRawMode() {
+        if (fileEditing) return;
+        fileRawMode = !fileRawMode;
+        rawToggleBtn.setText(fileRawMode ? "md" : "raw");
+        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, fileRawMode);
+        renderFileBody();
+    }
+
+    private void toggleFileEditMode() {
+        if (!openFileEditable) return;
+        setFileEditing(!fileEditing);
+    }
+
+    private void setFileEditing(boolean editing) {
+        fileEditing = editing;
+        fileViewScroll.setVisibility(editing ? View.GONE : View.VISIBLE);
+        fileEditorHost.setVisibility(editing ? View.VISIBLE : View.GONE);
+        rawToggleBtn.setVisibility(!editing && openFileIsMarkdown ? View.VISIBLE : View.GONE);
+        editToggleBtn.setText(editing ? "view" : "edit");
+        AsciiUi.styleFlatButton(ctx, editToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, !editing);
+        if (editing) {
+            fileEditorInput.setText(openFileContent);
+            fileEditorInput.setSelection(openFileContent.length());
+            fileEditorInput.requestFocus();
+        } else {
+            renderFileBody();
+        }
+    }
+
+    private void saveEditedFile() {
+        if (openFileRel == null) return;
+        String updated = fileEditorInput.getText().toString();
+        openFileContent = updated;
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("rel", openFileRel);
+            inner.put("content", updated);
+            JSONObject op = new JSONObject();
+            op.put("Write", inner);
+            sendTreeOp(op, "projects_tree_mut");
+            setFileEditing(false);
+        } catch (Exception e) {
+            host.toast("save error: " + e.getMessage());
+        }
+    }
+
+    private void renderFileBody() {
+        fileRenderHost.removeAllViews();
+        if (openFileIsMarkdown && !fileRawMode) {
+            MarkdownView.renderInto(ctx, fileRenderHost, openFileContent);
+        } else {
+            TextView rawTv = AsciiUi.monoText(
+                    ctx,
+                    openFileContent.isEmpty() ? "(empty)" : openFileContent,
+                    openFileContent.isEmpty() ? AsciiUi.FG_MUTED : AsciiUi.FG_TEXT,
+                    12.5f, false);
+            rawTv.setLineSpacing(0f, 1.3f);
+            rawTv.setTextIsSelectable(true);
+            fileRenderHost.addView(rawTv);
+        }
+    }
+
+    // ------------------------------------------------------------------ Mode 1: Board Detail View
+
+    private void openBoardDetail(String name, String stage) {
+        selectedBoardName = name;
+        lastDetailJson = null;
+        detailTitle.setText(name);
+        detailSub.setText("loading…");
+        detailBody.removeAllViews();
+        detailBody.addView(AsciiUi.monoText(ctx, "loading board…", AsciiUi.FG_MUTED, 12.5f, false));
+        detailActionBar.removeAllViews();
+
+        if ("working".equals(stage)) activeSectionIdx = 1; // board
+        else if ("verification".equals(stage)) activeSectionIdx = 3; // verify
+        else activeSectionIdx = 0; // reports
+        for (int i = 0; i < sectionBtns.length; i++) {
+            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeSectionIdx);
+        }
+
+        setUiMode(MODE_BOARD_DETAIL);
+        requestBoardDetail(name);
+    }
+
+    private void closeBoardDetail() {
+        selectedBoardName = null;
+        lastDetailJson = null;
+        setUiMode(MODE_BROWSE);
+        requestTreeList();
+        requestBoardsList();
+    }
+
+    private void selectSection(int idx) {
+        activeSectionIdx = idx;
+        for (int i = 0; i < sectionBtns.length; i++) {
+            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
+        }
+        renderBoardSectionBody();
+    }
+
+    private void renderBoardDetail() {
         if (lastDetailJson == null) return;
         JSONObject board = lastDetailJson.optJSONObject("board");
         JSONObject flow = lastDetailJson.optJSONObject("flow");
@@ -395,7 +1023,6 @@ final class ProjectsController {
         detailTitle.setText(name);
         detailSub.setText(stage + " · round " + round + " · " + status.replace('_', ' '));
 
-        // Update section button counts
         JSONArray reports = flow != null ? flow.optJSONArray("reports") : null;
         JSONArray notes = lastDetailJson.optJSONArray("notes");
         JSONArray files = flow != null ? flow.optJSONArray("files") : null;
@@ -403,11 +1030,11 @@ final class ProjectsController {
         sectionBtns[2].setText(notes != null && notes.length() > 0 ? "notes " + notes.length() : "notes");
         sectionBtns[4].setText(files != null && files.length() > 0 ? "files " + files.length() : "files");
 
-        renderDetailSection();
+        renderBoardSectionBody();
         renderDetailActions(name, stage, status, flow);
     }
 
-    private void renderDetailSection() {
+    private void renderBoardSectionBody() {
         detailBody.removeAllViews();
         if (lastDetailJson == null) return;
 
@@ -416,23 +1043,12 @@ final class ProjectsController {
         String boardName = board != null ? board.optString("name", selectedBoardName) : selectedBoardName;
 
         switch (activeSectionIdx) {
-            case 0: // reports
-                renderReportsSection(flow);
-                break;
-            case 1: // board
-                renderBoardSection(boardName, board);
-                break;
-            case 2: // notes
-                renderNotesSection(boardName);
-                break;
-            case 3: // verify
-                renderVerifySection(flow);
-                break;
-            case 4: // files
-                renderFilesSection(flow);
-                break;
-            default:
-                break;
+            case 0: renderReportsSection(flow); break;
+            case 1: renderBoardSection(boardName, board); break;
+            case 2: renderNotesSection(boardName); break;
+            case 3: renderVerifySection(flow); break;
+            case 4: renderFilesSection(flow); break;
+            default: break;
         }
     }
 
@@ -450,17 +1066,15 @@ final class ProjectsController {
             String text = AsciiUi.stripAnsi(r.optString("text", "")).trim();
 
             TextView hdr = AsciiUi.monoText(
-                    ctx,
-                    "round " + round + (at.isEmpty() ? "" : " · " + at),
+                    ctx, "round " + round + (at.isEmpty() ? "" : " · " + at),
                     AsciiUi.FG_GREEN, 12.5f, true);
             hdr.setPadding(0, i == 0 ? 0 : dp(12), 0, dp(6));
             detailBody.addView(hdr);
 
-            TextView body = AsciiUi.monoText(ctx, text, AsciiUi.FG_TEXT, 13.5f, false);
-            body.setLineSpacing(0f, 1.32f);
-            body.setTextIsSelectable(true);
-            body.setPadding(0, 0, 0, dp(10));
-            detailBody.addView(body);
+            LinearLayout mdHost = new LinearLayout(ctx);
+            mdHost.setOrientation(LinearLayout.VERTICAL);
+            MarkdownView.renderInto(ctx, mdHost, text);
+            detailBody.addView(mdHost);
 
             if (i < reports.length() - 1) {
                 detailBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
@@ -486,7 +1100,6 @@ final class ProjectsController {
             addLabeledText("budget", used + " / " + budget + " steps");
         }
 
-        // Hints
         detailBody.addView(sectionSubhead("hints"));
         JSONArray hints = lastDetailJson.optJSONArray("hints");
         if (hints == null || hints.length() == 0) {
@@ -510,15 +1123,13 @@ final class ProjectsController {
                 tv.setTextIsSelectable(true);
                 row.addView(tv);
 
-                TextView rm = AsciiUi.flatButton(
+                row.addView(AsciiUi.flatButton(
                         ctx, "×", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
-                        12f, 8, 4, () -> sendUnhint(boardName, hid));
-                row.addView(rm);
+                        12f, 8, 4, () -> sendUnhint(boardName, hid)));
                 detailBody.addView(row);
             }
         }
 
-        // Leads (intents)
         LinearLayout leadHdrRow = new LinearLayout(ctx);
         leadHdrRow.setOrientation(LinearLayout.HORIZONTAL);
         leadHdrRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -550,7 +1161,6 @@ final class ProjectsController {
             }
         }
 
-        // Findings (facts)
         detailBody.addView(sectionSubhead("findings"));
         JSONArray facts = lastDetailJson.optJSONArray("facts");
         if (facts == null || facts.length() == 0) {
@@ -609,10 +1219,9 @@ final class ProjectsController {
             }
             row.addView(col);
 
-            TextView rm = AsciiUi.flatButton(
+            row.addView(AsciiUi.flatButton(
                     ctx, "×", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
-                    12f, 8, 4, () -> sendProjectMove(boardName, makeMove("Unnote", "id", nid)));
-            row.addView(rm);
+                    12f, 8, 4, () -> sendProjectMove(boardName, makeMove("Unnote", "id", nid))));
 
             detailBody.addView(row);
             detailBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
@@ -636,34 +1245,30 @@ final class ProjectsController {
             detailBody.addView(AsciiUi.monoText(ctx, "not verified yet.", AsciiUi.FG_MUTED, 13f, false));
             return;
         }
-        if (!verdict.isEmpty()) {
-            addLabeledText("verdict", verdict);
-        }
+        if (!verdict.isEmpty()) addLabeledText("verdict", verdict);
         if (!verification.isEmpty()) {
             detailBody.addView(sectionSubhead("reconciled verification"));
-            TextView tv = AsciiUi.monoText(ctx, verification, AsciiUi.FG_TEXT, 13f, false);
-            tv.setLineSpacing(0f, 1.3f);
-            tv.setTextIsSelectable(true);
-            detailBody.addView(tv);
+            LinearLayout mdHost = new LinearLayout(ctx);
+            mdHost.setOrientation(LinearLayout.VERTICAL);
+            MarkdownView.renderInto(ctx, mdHost, verification);
+            detailBody.addView(mdHost);
         }
         if (!vState.isEmpty() || !vReport.isEmpty()) {
             detailBody.addView(sectionSubhead("independent verifier (" + (vState.isEmpty() ? "idle" : vState) + ")"));
-            if (!vNote.isEmpty()) {
-                detailBody.addView(AsciiUi.monoText(ctx, vNote, AsciiUi.FG_MUTED, 12f, false));
-            }
+            if (!vNote.isEmpty()) detailBody.addView(AsciiUi.monoText(ctx, vNote, AsciiUi.FG_MUTED, 12f, false));
             if (!vReport.isEmpty()) {
-                TextView tv = AsciiUi.monoText(ctx, vReport, AsciiUi.FG_TEXT, 12.5f, false);
-                tv.setLineSpacing(0f, 1.28f);
-                tv.setTextIsSelectable(true);
-                detailBody.addView(tv);
+                LinearLayout mdHost = new LinearLayout(ctx);
+                mdHost.setOrientation(LinearLayout.VERTICAL);
+                MarkdownView.renderInto(ctx, mdHost, vReport);
+                detailBody.addView(mdHost);
             }
         }
         if (!ownReport.isEmpty()) {
             detailBody.addView(sectionSubhead("agent check" + (ownVerdict.isEmpty() ? "" : " (" + ownVerdict + ")")));
-            TextView tv = AsciiUi.monoText(ctx, ownReport, AsciiUi.FG_TEXT, 12.5f, false);
-            tv.setLineSpacing(0f, 1.28f);
-            tv.setTextIsSelectable(true);
-            detailBody.addView(tv);
+            LinearLayout mdHost = new LinearLayout(ctx);
+            mdHost.setOrientation(LinearLayout.VERTICAL);
+            MarkdownView.renderInto(ctx, mdHost, ownReport);
+            detailBody.addView(mdHost);
         }
     }
 
@@ -749,7 +1354,6 @@ final class ProjectsController {
                     confirmAction("Bring '" + boardName + "' back to open?",
                             () -> sendProjectMove(boardName, "BringBack")));
         } else {
-            // working / open
             addActionBtn("+ hint", AsciiUi.FG_GREEN, true, () ->
                     promptText("add hint on " + boardName, "operator hint…",
                             text -> sendHint(boardName, text)));
@@ -771,7 +1375,7 @@ final class ProjectsController {
         detailActionBar.addView(btn);
     }
 
-    // ------------------------------------------------------------------ Actions -> primary s0ma
+    // ------------------------------------------------------------------ Board Actions
 
     private Object makeMove(String variant, String field, String val) {
         try {
