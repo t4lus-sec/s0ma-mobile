@@ -15,30 +15,25 @@ import android.widget.TextView;
 import java.util.regex.Pattern;
 
 /**
- * 100% ASCII / CRT Cyberdeck styling primitives:
- * zero rounded Material corners (0dp everywhere), 1dp crisp phosphor borders,
- * monospace typography, box-drawing meters, and ANSI stripping for native text.
+ * Pure flat terminal design system:
+ * - Single flat #0C0C0C canvas everywhere (zero cards, zero elevation, zero depth).
+ * - Crisp #00FF00 phosphor green & #008F11 accent hairline rules.
+ * - Flat outline buttons that hard-invert (#00FF00 fill / #0C0C0C text) on press or active state.
  */
 final class AsciiUi {
 
-    static final int BG_DARK = Color.parseColor("#080D14");
-    static final int BG_PANEL = Color.parseColor("#0B121C");
-    static final int BG_HEADER = Color.parseColor("#0E1826");
-    static final int BG_CODE = Color.parseColor("#060A10");
-    static final int BG_ACTIVE = Color.parseColor("#113326");
-    static final int BG_WARN = Color.parseColor("#2A1717");
-    static final int BG_AMBER = Color.parseColor("#262010");
+    // Core monochrome terminal palette
+    static final int BG_TERM = Color.parseColor("#0C0C0C");
+    static final int BG_INSET = Color.parseColor("#141414");
 
-    static final int BORDER_DIM = Color.parseColor("#1E3245");
-    static final int BORDER_MID = Color.parseColor("#2E4D63");
-
-    static final int FG_MAIN = Color.parseColor("#D8E6E3");
-    static final int FG_DIM = Color.parseColor("#758D99");
-    static final int FG_GREEN = Color.parseColor("#33FF33");
-    static final int FG_TEAL = Color.parseColor("#40E0D0");
+    static final int FG_GREEN = Color.parseColor("#00FF00");
+    static final int FG_ACCENT = Color.parseColor("#008F11");
+    static final int FG_TEXT = Color.parseColor("#D4E6D4");
+    static final int FG_WHITE = Color.parseColor("#FFFFFF");
+    static final int FG_MUTED = Color.parseColor("#6A856A");
     static final int FG_BLUE = Color.parseColor("#5FAFFF");
-    static final int FG_AMBER = Color.parseColor("#F0B44C");
-    static final int FG_RED = Color.parseColor("#FF5C5C");
+    static final int FG_AMBER = Color.parseColor("#FFAA00");
+    static final int FG_RED = Color.parseColor("#FF4444");
 
     private static final Pattern ANSI_CSI = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
     private static final Pattern ANSI_OSC = Pattern.compile("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)");
@@ -51,21 +46,12 @@ final class AsciiUi {
                 TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
 
-    /** Crisp 0dp square ASCII frame with 1dp phosphor border. */
-    static GradientDrawable box(Context ctx, int fill, int stroke) {
+    /** Flat 0dp outline box with 1dp hairline border. */
+    static GradientDrawable outline(Context ctx, int fill, int stroke) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
         d.setCornerRadius(0f);
         d.setStroke(dp(ctx, 1), stroke);
-        return d;
-    }
-
-    /** Crisp 0dp square frame with thicker 2dp accent border (approvals / active). */
-    static GradientDrawable boxThick(Context ctx, int fill, int stroke) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(fill);
-        d.setCornerRadius(0f);
-        d.setStroke(dp(ctx, 2), stroke);
         return d;
     }
 
@@ -86,38 +72,74 @@ final class AsciiUi {
         return tv;
     }
 
-    static TextView asciiButton(
+    /**
+     * Flat terminal button: #0C0C0C background with 1dp border, flashing hard-inverted on tap.
+     * Use {@link #statefulButton} when {@code onClick} itself restyles the button.
+     */
+    static TextView flatButton(
             Context ctx,
             String label,
             int fg,
-            int fill,
             int border,
+            boolean inverted,
             float sp,
             int padH,
             int padV,
             Runnable onClick
     ) {
-        TextView tv = monoText(ctx, label, fg, sp, true);
+        TextView tv = monoText(ctx, label, inverted ? BG_TERM : fg, sp, true);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(ctx, padH), dp(ctx, padV), dp(ctx, padH), dp(ctx, padV));
-        tv.setBackground(box(ctx, fill, border));
+        tv.setBackground(outline(ctx, inverted ? fg : BG_TERM, inverted ? fg : border));
         tv.setClickable(true);
         tv.setOnClickListener(v -> {
-            v.setAlpha(0.55f);
-            v.postDelayed(() -> v.setAlpha(1.0f), 90);
+            tv.setBackground(outline(ctx, inverted ? BG_TERM : fg, fg));
+            tv.setTextColor(inverted ? fg : BG_TERM);
+            v.postDelayed(() -> {
+                tv.setBackground(outline(ctx, inverted ? fg : BG_TERM, inverted ? fg : border));
+                tv.setTextColor(inverted ? BG_TERM : fg);
+                if (onClick != null) onClick.run();
+            }, 65);
+        });
+        return tv;
+    }
+
+    /** Flat button whose colors/invert state are managed dynamically via {@link #styleFlatButton}. */
+    static TextView statefulButton(
+            Context ctx,
+            String label,
+            int fg,
+            int border,
+            boolean inverted,
+            float sp,
+            int padH,
+            int padV,
+            Runnable onClick
+    ) {
+        TextView tv = monoText(ctx, label, inverted ? BG_TERM : fg, sp, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(ctx, padH), dp(ctx, padV), dp(ctx, padH), dp(ctx, padV));
+        tv.setBackground(outline(ctx, inverted ? fg : BG_TERM, inverted ? fg : border));
+        tv.setClickable(true);
+        tv.setOnClickListener(v -> {
             if (onClick != null) onClick.run();
         });
         return tv;
     }
 
-    static Button asciiDialogButton(Context ctx, String label, int fill, int fg) {
+    static void styleFlatButton(Context ctx, TextView tv, int fg, int border, boolean inverted) {
+        tv.setBackground(outline(ctx, inverted ? fg : BG_TERM, inverted ? fg : border));
+        tv.setTextColor(inverted ? BG_TERM : fg);
+    }
+
+    static Button dialogButton(Context ctx, String label, int accent, boolean inverted) {
         Button b = new Button(ctx);
-        b.setText("[ " + label + " ]");
+        b.setText(label);
         b.setAllCaps(false);
-        b.setTextColor(fg);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        b.setTextColor(inverted ? BG_TERM : accent);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        b.setBackground(box(ctx, fill, fg == FG_DIM ? BORDER_DIM : fg));
+        b.setBackground(outline(ctx, inverted ? accent : BG_TERM, accent));
         b.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -126,7 +148,6 @@ final class AsciiUi {
         return b;
     }
 
-    /** Strip ANSI escape sequences while keeping readable UTF-8 text and newlines. */
     static String stripAnsi(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         String s = ANSI_OSC.matcher(raw).replaceAll("");
@@ -135,18 +156,16 @@ final class AsciiUi {
         return s.replace("\r\n", "\n").replace("\r", "");
     }
 
-    /** Render a 10-cell ASCII block bar: e.g. ▓▓▓▓▓▓░░░░. */
     static String blockBar(int pct, int width) {
         int clamped = Math.max(0, Math.min(100, pct));
         int filled = Math.round((clamped / 100.0f) * width);
         StringBuilder sb = new StringBuilder(width);
         for (int i = 0; i < width; i++) {
-            sb.append(i < filled ? '▓' : '░');
+            sb.append(i < filled ? '#' : '-');
         }
         return sb.toString();
     }
 
-    /** Format compact token count like 412k or 850k. */
     static String shortTokens(long n) {
         if (n >= 1_000_000) {
             return String.format("%.2fM", n / 1_000_000.0);
@@ -158,7 +177,7 @@ final class AsciiUi {
     }
 
     /**
-     * Build the live ASCII Eurorack Signal Patchbay faceplate for the [⊞ DECK] tab.
+     * Flat pure-ASCII terminal schematic (drawn directly onto #0C0C0C, no card chrome).
      */
     static String buildPatchbayAscii(
             String target,
@@ -171,36 +190,34 @@ final class AsciiUi {
             boolean approvalOn
     ) {
         String tgt = (target == null || target.isEmpty()) ? "vm" : target.toLowerCase();
-        String cNode = "client".equals(tgt) ? "▓CLIENT▓" : (clientHost != null && !clientHost.isEmpty() ? "[CLIENT]" : "·client·");
-        String hNode = "host".equals(tgt) ? "▓HOST▓" : "[HOST]";
-        String vNode = "vm".equals(tgt) ? "▓VM▓" : "[VM]";
+        String cNode = "client".equals(tgt) ? "*CLIENT*" : (clientHost != null && !clientHost.isEmpty() ? "[client]" : " client ");
+        String hNode = "host".equals(tgt) ? "*HOST*" : "[host]";
+        String vNode = "vm".equals(tgt) ? "*VM*" : "[vm]";
 
-        String link1 = (clientHost != null && !clientHost.isEmpty()) ? (clientExec ? "══" : "··") : "  ";
-        String routeLine = "  " + cNode + link1 + hNode + "══" + vNode;
+        String link1 = (clientHost != null && !clientHost.isEmpty()) ? (clientExec ? "===" : "...") : "   ";
+        String routeLine = "  " + cNode + link1 + hNode + "===" + vNode;
 
         String ctxLine;
         if (ctxWindow > 0) {
             int pct = (int) Math.min(100, Math.round((ctxUsed * 100.0) / ctxWindow));
-            ctxLine = String.format("  CTX %s %3d%%  %s/%s",
-                    blockBar(pct, 10), pct, shortTokens(ctxUsed), shortTokens(ctxWindow));
+            ctxLine = String.format("  ctx     [%s] %3d%%  %s/%s",
+                    blockBar(pct, 12), pct, shortTokens(ctxUsed), shortTokens(ctxWindow));
         } else {
-            ctxLine = "  CTX ░░░░░░░░░░  --%  (measuring)";
+            ctxLine = "  ctx     [------------]  --%  measuring";
         }
 
-        String tgtLabel = tgt.toUpperCase();
+        String tgtLabel = tgt;
         if ("client".equals(tgt) && clientHost != null && !clientHost.isEmpty()) {
             tgtLabel += " (" + clientHost + ")";
         }
-        String stateLabel = busy ? "◉ ACTIVE" : "● IDLE";
-        String brLabel = (browserAccess == null || browserAccess.isEmpty()) ? "OFF" : browserAccess.toUpperCase();
-        String apLabel = approvalOn ? "GUARD:ON" : "GUARD:OFF";
+        String stateLabel = busy ? "active" : "idle";
+        String brLabel = (browserAccess == null || browserAccess.isEmpty()) ? "off" : browserAccess.toLowerCase();
+        String apLabel = approvalOn ? "approval:on" : "approval:off";
 
-        return "╔═[⊕]══ SIGNAL PATCHBAY ══[⊕]═╗\n"
+        return "> patchbay\n"
                 + routeLine + "\n"
-                + "  ROUTE : " + tgtLabel + "\n"
+                + "  target  " + tgtLabel + "\n"
                 + ctxLine + "\n"
-                + "  STATE : " + stateLabel + "  " + apLabel + "\n"
-                + "  WEB   : " + brLabel + "\n"
-                + "╚═════════════════════════════╝";
+                + "  state   " + stateLabel + " · " + apLabel + " · web:" + brLabel;
     }
 }

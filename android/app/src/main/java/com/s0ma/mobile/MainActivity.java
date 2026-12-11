@@ -17,7 +17,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputType;
+import android.text.Spannable;
+import android.text.SpannableStringBuilder;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -68,7 +72,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private static final int TAB_STREAM = 0;
     private static final int TAB_DECK = 1;
     private static final int TAB_TERM = 2;
-    private static final int MAX_STREAM_CARDS = 80;
+    private static final int MAX_STREAM_BLOCKS = 90;
     private static final String[] SPINNER = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -78,12 +82,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private SharedPreferences prefs;
     private String clientFingerprint = "";
 
-    // Top chrome & pinned approval overlay
+    // Top flat terminal bar & pinned approval prompt
     private View topBar;
-    private TextView statusBadge;
+    private TextView headerPath;
     private LinearLayout approvalBannerHost;
 
-    // 3 tab root containers & bottom tab rail
+    // 3 tab root containers & bottom flat nav bar
     private int activeTab = TAB_STREAM;
     private View streamView;
     private View deckView;
@@ -92,7 +96,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private LinearLayout tabBar;
     private final TextView[] tabButtons = new TextView[3];
 
-    // Stream tab views & state
+    // Stream tab (flat terminal flow — zero cards/panels)
     private ScrollView streamScroll;
     private LinearLayout streamFeed;
     private LinearLayout activityStrip;
@@ -101,8 +105,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private TextView sendBtn;
     private TextView legacyBanner;
 
-    private final List<StreamCard> streamCards = new ArrayList<>();
-    private StreamCard currentAssistantCard = null;
+    private final List<StreamBlock> streamBlocks = new ArrayList<>();
+    private StreamBlock currentAssistantBlock = null;
     private boolean turnActive = false;
     private String currentActivity = "";
     private String transientNote = "";
@@ -111,7 +115,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private boolean streamRenderPending = false;
     private boolean autoScrollPinned = true;
 
-    // Deck tab views & state
+    // Deck tab (flat terminal readout + clickable value buttons)
     private TextView patchbayAsciiView;
     private TextView deckReplyBanner;
     private TextView deckTelemetryView;
@@ -135,7 +139,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private long ovCtxWindow = 0;
     private long ovLastReplySeq = 0;
 
-    // Term tab views & state (on-demand Stream B)
+    // Term tab (on-demand Stream B)
     private WebView webView;
     private TextView ctrlBtn;
     private TextView altBtn;
@@ -153,7 +157,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private EditText activeWgEdit = null;
     private TextView activeWgStatus = null;
 
-    // Periodic timers (activity spinner + deck overview poll)
     private final Runnable spinnerTick = new Runnable() {
         @Override
         public void run() {
@@ -182,8 +185,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         Window win = getWindow();
         win.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        win.setStatusBarColor(AsciiUi.BG_HEADER);
-        win.setNavigationBarColor(AsciiUi.BG_HEADER);
+        win.setStatusBarColor(AsciiUi.BG_TERM);
+        win.setNavigationBarColor(AsciiUi.BG_TERM);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         fontSize = prefs.getInt(KEY_FONT_SIZE, 12);
@@ -191,22 +194,22 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(AsciiUi.BG_DARK);
+        root.setBackgroundColor(AsciiUi.BG_TERM);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         topBar = buildTopBar();
         root.addView(topBar);
-        root.addView(AsciiUi.hRule(this, AsciiUi.BORDER_MID));
+        root.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        // Pinned approval overlay visible across all 3 tabs
         approvalBannerHost = new LinearLayout(this);
         approvalBannerHost.setOrientation(LinearLayout.VERTICAL);
+        approvalBannerHost.setBackgroundColor(AsciiUi.BG_TERM);
         approvalBannerHost.setVisibility(View.GONE);
         root.addView(approvalBannerHost);
 
-        // Main 3-tab content container
         FrameLayout contentHost = new FrameLayout(this);
+        contentHost.setBackgroundColor(AsciiUi.BG_TERM);
         contentHost.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
@@ -222,21 +225,17 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(contentHost);
 
-        // Bottom ASCII tab rail container
         bottomChrome = new LinearLayout(this);
         bottomChrome.setOrientation(LinearLayout.VERTICAL);
-        bottomChrome.setBackgroundColor(AsciiUi.BG_HEADER);
-        bottomChrome.addView(AsciiUi.hRule(this, AsciiUi.BORDER_MID));
+        bottomChrome.setBackgroundColor(AsciiUi.BG_TERM);
+        bottomChrome.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
         tabBar = buildTabBar();
         bottomChrome.addView(tabBar);
         root.addView(bottomChrome);
 
-        // Android 15 edge-to-edge inset handling (status bar, display cutout, nav bar, IME)
+        // Android 15 edge-to-edge inset handling (status bar, cutout, nav bar, IME)
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int topInset;
-            int bottomInset;
-            int leftInset;
-            int rightInset;
+            int topInset, bottomInset, leftInset, rightInset;
             boolean imeVisible = false;
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets bars = insets.getInsets(
@@ -256,8 +255,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 leftInset = insets.getSystemWindowInsetLeft();
                 rightInset = insets.getSystemWindowInsetRight();
             }
-            topBar.setPadding(dp(8) + leftInset, dp(6) + topInset, dp(8) + rightInset, dp(6));
-            // Hide 3-tab rail while typing so composer/terminal gets full vertical room above IME
+            topBar.setPadding(dp(12) + leftInset, dp(8) + topInset, dp(12) + rightInset, dp(8));
             tabBar.setVisibility(imeVisible ? View.GONE : View.VISIBLE);
             bottomChrome.setPadding(leftInset, 0, rightInset, bottomInset);
             if (webReady && webView != null && activeTab == TAB_TERM) {
@@ -271,7 +269,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         renderEmptyWelcome();
         root.post(root::requestApplyInsets);
 
-        // Auto-connect if configured; otherwise prompt Settings
         String host = prefs.getString(KEY_HOST, "").trim();
         String pin = prefs.getString(KEY_SERVER_PIN, "").trim();
         if (!host.isEmpty() && !pin.isEmpty()) {
@@ -295,46 +292,31 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         return AsciiUi.dp(this, v);
     }
 
-    // ------------------------------------------------------------------ Top ASCII Bezel & Tab Rail
+    // ------------------------------------------------------------------ Top Bar & Flat Nav Rail
 
     private View buildTopBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(AsciiUi.BG_HEADER);
+        bar.setBackgroundColor(AsciiUi.BG_TERM);
         bar.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView brand = AsciiUi.monoText(this, "╔═[⊕] S0MA", AsciiUi.FG_GREEN, 13f, true);
-        brand.setPadding(dp(2), 0, dp(8), 0);
-        bar.addView(brand);
+        headerPath = AsciiUi.monoText(this, "/s0ma/offline", AsciiUi.FG_ACCENT, 13.5f, true);
+        headerPath.setSingleLine(true);
+        headerPath.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+        headerPath.setOnClickListener(v -> showSettingsDialog());
+        bar.addView(headerPath);
 
-        statusBadge = AsciiUi.asciiButton(
-                this,
-                "[ ○ OFFLINE ]",
-                AsciiUi.FG_DIM,
-                AsciiUi.BG_PANEL,
-                AsciiUi.BORDER_DIM,
-                11.5f,
-                8,
-                5,
-                this::showSettingsDialog
-        );
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        sbLp.rightMargin = dp(6);
-        statusBadge.setLayoutParams(sbLp);
-        statusBadge.setSingleLine(true);
-        bar.addView(statusBadge);
-
-        TextView reconnectBtn = AsciiUi.asciiButton(
-                this, "[ ↻ ]", AsciiUi.FG_GREEN, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM, 13f, 8, 5, this::connectNow);
+        TextView reconnectBtn = AsciiUi.flatButton(
+                this, "↻", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 14f, 10, 5, this::connectNow);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rLp.rightMargin = dp(5);
+        rLp.rightMargin = dp(6);
         reconnectBtn.setLayoutParams(rLp);
         bar.addView(reconnectBtn);
 
-        TextView settingsBtn = AsciiUi.asciiButton(
-                this, "[ ⚙ ]", AsciiUi.FG_TEAL, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM, 13f, 8, 5, this::showSettingsDialog);
+        TextView settingsBtn = AsciiUi.flatButton(
+                this, "cfg", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 12f, 10, 6, this::showSettingsDialog);
         bar.addView(settingsBtn);
 
         return bar;
@@ -343,18 +325,18 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private LinearLayout buildTabBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(AsciiUi.BG_HEADER);
-        bar.setPadding(dp(6), dp(5), dp(6), dp(6));
+        bar.setBackgroundColor(AsciiUi.BG_TERM);
+        bar.setPadding(dp(10), dp(7), dp(10), dp(7));
 
-        String[] labels = {"[ ◉ STREAM ]", "[ ⊞ DECK ]", "[ >_ TERM ]"};
+        String[] labels = {"Stream", "Deck", "Term"};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
-            TextView btn = AsciiUi.asciiButton(
-                    this, labels[i], AsciiUi.FG_DIM, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM,
-                    12f, 6, 9, () -> switchTab(idx));
+            TextView btn = AsciiUi.statefulButton(
+                    this, labels[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                    13f, 8, 9, () -> switchTab(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-            if (i < 2) lp.rightMargin = dp(5);
+            if (i < 2) lp.rightMargin = dp(6);
             btn.setLayoutParams(lp);
             tabButtons[i] = btn;
             bar.addView(btn);
@@ -370,12 +352,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         for (int i = 0; i < 3; i++) {
             boolean sel = (i == tab);
-            tabButtons[i].setTextColor(sel ? AsciiUi.FG_GREEN : AsciiUi.FG_DIM);
-            tabButtons[i].setBackground(AsciiUi.box(
-                    this,
-                    sel ? AsciiUi.BG_ACTIVE : AsciiUi.BG_PANEL,
-                    sel ? AsciiUi.FG_GREEN : AsciiUi.BORDER_DIM
-            ));
+            AsciiUi.styleFlatButton(this, tabButtons[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel);
         }
 
         mainHandler.removeCallbacks(deckPollTick);
@@ -393,24 +370,25 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     }
 
-    // ------------------------------------------------------------------ Tab 0: [ ◉ STREAM ]
+    // ------------------------------------------------------------------ Tab 0: Stream (Flat Terminal Flow)
 
     private View buildStreamTab() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(AsciiUi.BG_DARK);
+        col.setBackgroundColor(AsciiUi.BG_TERM);
 
         legacyBanner = AsciiUi.monoText(
                 this,
-                "[!] WORKSTATION DAEMON PRE-2.2 · RESTART s0ma FOR NATIVE STREAM/DECK · [ >_ TERM ] ACTIVE",
-                AsciiUi.FG_AMBER, 11f, true);
-        legacyBanner.setBackground(AsciiUi.box(this, AsciiUi.BG_AMBER, AsciiUi.FG_AMBER));
-        legacyBanner.setPadding(dp(10), dp(7), dp(10), dp(7));
+                "! daemon pre-2.2 · restart s0ma for native Stream/Deck · tap for Term",
+                AsciiUi.FG_AMBER, 11.5f, true);
+        legacyBanner.setBackgroundColor(AsciiUi.BG_TERM);
+        legacyBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
         legacyBanner.setVisibility(View.GONE);
         legacyBanner.setOnClickListener(v -> switchTab(TAB_TERM));
         col.addView(legacyBanner);
 
         streamScroll = new ScrollView(this);
+        streamScroll.setBackgroundColor(AsciiUi.BG_TERM);
         streamScroll.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         streamScroll.setFillViewport(true);
@@ -423,86 +401,88 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         streamFeed = new LinearLayout(this);
         streamFeed.setOrientation(LinearLayout.VERTICAL);
-        streamFeed.setPadding(dp(8), dp(8), dp(8), dp(10));
+        streamFeed.setBackgroundColor(AsciiUi.BG_TERM);
+        streamFeed.setPadding(dp(14), dp(12), dp(14), dp(14));
         streamScroll.addView(streamFeed);
         col.addView(streamScroll);
 
-        // Live working spinner strip + [ ■ STOP ]
+        // Flat live working line + Stop button
         activityStrip = new LinearLayout(this);
         activityStrip.setOrientation(LinearLayout.HORIZONTAL);
         activityStrip.setGravity(Gravity.CENTER_VERTICAL);
-        activityStrip.setBackground(AsciiUi.box(this, AsciiUi.BG_HEADER, AsciiUi.BORDER_MID));
-        activityStrip.setPadding(dp(10), dp(6), dp(8), dp(6));
+        activityStrip.setBackgroundColor(AsciiUi.BG_TERM);
+        activityStrip.setPadding(dp(12), dp(6), dp(12), dp(6));
         activityStrip.setVisibility(View.GONE);
 
-        activityLabel = AsciiUi.monoText(this, "⠋ working…", AsciiUi.FG_TEAL, 12f, true);
+        activityLabel = AsciiUi.monoText(this, "⠋ working…", AsciiUi.FG_GREEN, 12.5f, false);
         activityLabel.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         activityStrip.addView(activityLabel);
 
-        TextView stopBtn = AsciiUi.asciiButton(
-                this, "[ ■ STOP ]", AsciiUi.FG_RED, AsciiUi.BG_WARN, AsciiUi.FG_RED,
-                11.5f, 10, 6, this::sendInterrupt);
+        TextView stopBtn = AsciiUi.flatButton(
+                this, "stop", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
+                12f, 10, 5, this::sendInterrupt);
         activityStrip.addView(stopBtn);
         col.addView(activityStrip);
 
-        // Quick '/' slash chips
+        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
+
+        // Flat quick '/' command button strip
         HorizontalScrollView slashScroll = new HorizontalScrollView(this);
         slashScroll.setHorizontalScrollBarEnabled(false);
-        slashScroll.setBackgroundColor(AsciiUi.BG_PANEL);
-        slashScroll.setPadding(dp(6), dp(5), dp(6), dp(5));
+        slashScroll.setBackgroundColor(AsciiUi.BG_TERM);
+        slashScroll.setPadding(dp(10), dp(6), dp(10), dp(6));
 
         LinearLayout slashRow = new LinearLayout(this);
         slashRow.setOrientation(LinearLayout.HORIZONTAL);
         String[] cmds = {"/status", "/mode ", "/machine ", "/browser ", "/loop ", "/sleep ", "/compact", "/help"};
         for (String cmd : cmds) {
             final String c = cmd;
-            TextView chip = AsciiUi.asciiButton(
-                    this, "[ " + c.trim() + " ]", AsciiUi.FG_TEAL, AsciiUi.BG_DARK, AsciiUi.BORDER_DIM,
-                    11f, 8, 5, () -> onSlashChipTap(c));
+            TextView chip = AsciiUi.flatButton(
+                    this, c.trim(), AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                    11.5f, 9, 5, () -> onSlashChipTap(c));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(5);
+            lp.rightMargin = dp(6);
             chip.setLayoutParams(lp);
             slashRow.addView(chip);
         }
         slashScroll.addView(slashRow);
-        col.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
         col.addView(slashScroll);
-        col.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
+        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        // Native Android touchscreen ASCII composer
+        // Flat terminal prompt composer
         LinearLayout composer = new LinearLayout(this);
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(Gravity.BOTTOM);
-        composer.setBackgroundColor(AsciiUi.BG_HEADER);
-        composer.setPadding(dp(6), dp(6), dp(6), dp(6));
+        composer.setBackgroundColor(AsciiUi.BG_TERM);
+        composer.setPadding(dp(10), dp(7), dp(10), dp(7));
 
-        TextView prompt = AsciiUi.monoText(this, "❯", AsciiUi.FG_GREEN, 16f, true);
-        prompt.setPadding(dp(4), 0, dp(6), dp(10));
+        TextView prompt = AsciiUi.monoText(this, ">", AsciiUi.FG_GREEN, 16f, true);
+        prompt.setPadding(dp(2), 0, dp(8), dp(9));
         composer.addView(prompt);
 
         composerInput = new EditText(this);
         composerInput.setHint("message s0ma…");
-        composerInput.setHintTextColor(AsciiUi.FG_DIM);
-        composerInput.setTextColor(AsciiUi.FG_MAIN);
-        composerInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        composerInput.setHintTextColor(AsciiUi.FG_MUTED);
+        composerInput.setTextColor(AsciiUi.FG_WHITE);
+        composerInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         composerInput.setTypeface(Typeface.MONOSPACE);
-        composerInput.setBackground(AsciiUi.box(this, AsciiUi.BG_DARK, AsciiUi.BORDER_MID));
-        composerInput.setPadding(dp(10), dp(9), dp(10), dp(9));
+        composerInput.setBackgroundColor(AsciiUi.BG_TERM);
+        composerInput.setPadding(dp(2), dp(8), dp(8), dp(8));
         composerInput.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         composerInput.setMaxLines(4);
         LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        inLp.rightMargin = dp(6);
+        inLp.rightMargin = dp(8);
         composerInput.setLayoutParams(inLp);
         composer.addView(composerInput);
 
-        sendBtn = AsciiUi.asciiButton(
-                this, "[ SEND ]", AsciiUi.FG_GREEN, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN,
-                12f, 11, 10, () -> submitComposer(false));
+        sendBtn = AsciiUi.statefulButton(
+                this, "send", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                13f, 14, 9, () -> submitComposer(false));
         sendBtn.setOnLongClickListener(v -> {
             if (turnActive) {
                 submitComposer(true);
@@ -535,7 +515,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         String text = composerInput.getText().toString().trim();
         if (text.isEmpty()) return;
         if (!deckConnected || legacyServerMode) {
-            Toast.makeText(this, "Not connected to native stream", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -569,18 +549,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private void sendInterrupt() {
         NativeBridge.nativeSendAttachJson("\"Interrupt\"");
-        Toast.makeText(this, "[ ■ INTERRUPT SENT ]", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "interrupt sent", Toast.LENGTH_SHORT).show();
     }
 
     private void refreshComposerMode() {
         if (turnActive) {
-            sendBtn.setText("[ STEER ]");
-            sendBtn.setTextColor(AsciiUi.FG_AMBER);
-            sendBtn.setBackground(AsciiUi.box(this, AsciiUi.BG_AMBER, AsciiUi.FG_AMBER));
+            sendBtn.setText("steer");
+            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_AMBER, AsciiUi.FG_AMBER, true);
         } else {
-            sendBtn.setText("[ SEND ]");
-            sendBtn.setTextColor(AsciiUi.FG_GREEN);
-            sendBtn.setBackground(AsciiUi.box(this, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN));
+            sendBtn.setText("send");
+            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true);
         }
     }
 
@@ -601,7 +579,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             sb.append("working…");
         }
         if (queuedCount > 0) {
-            sb.append("  [queued: ").append(queuedCount).append("]");
+            sb.append("  (queued ").append(queuedCount).append(")");
         }
         activityLabel.setText(sb.toString());
     }
@@ -613,9 +591,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     }
 
-    // ------------------------------------------------------------------ Stream Card Model & ASCII Renderer
+    // ------------------------------------------------------------------ Flat Terminal Stream Blocks
 
-    private static final class StreamCard {
+    private static final class StreamBlock {
         static final int KIND_YOU = 0;
         static final int KIND_S0MA = 1;
         static final int KIND_SYS = 2;
@@ -629,7 +607,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         boolean opsExpanded = false;
         boolean dirty = true;
 
-        // Bound Android views for in-place updates
         LinearLayout root;
         TextView thoughtToggle;
         TextView thoughtBody;
@@ -637,214 +614,169 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         TextView opsBody;
         LinearLayout bodyHost;
 
-        StreamCard(int kind) {
+        StreamBlock(int kind) {
             this.kind = kind;
         }
     }
 
     private void renderEmptyWelcome() {
         streamFeed.removeAllViews();
-        streamCards.clear();
-        currentAssistantCard = null;
+        streamBlocks.clear();
+        currentAssistantBlock = null;
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.BORDER_MID));
-        box.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-        TextView art = AsciiUi.monoText(
+        TextView intro = AsciiUi.monoText(
                 this,
-                "╔══════════════════════════════╗\n"
-                        + "║  s0ma // ASCII CYBERDECK     ║\n"
-                        + "║  QUIC mTLS + BORINGTUN WG    ║\n"
-                        + "╠══════════════════════════════╣\n"
-                        + "║  ◉ STREAM · structured feed  ║\n"
-                        + "║  ⊞ DECK   · signal patchbay  ║\n"
-                        + "║  >_ TERM  · full live PTY    ║\n"
-                        + "╚══════════════════════════════╝",
-                AsciiUi.FG_GREEN, 12f, true);
-        art.setLineSpacing(0f, 1.15f);
-        box.addView(art);
-
-        TextView hint = AsciiUi.monoText(
-                this,
-                "\nMulti-device safe: phone + laptop + workstation share one ordered session bus.",
-                AsciiUi.FG_DIM, 11.5f, false);
-        box.addView(hint);
-
-        streamFeed.addView(box);
+                "> s0ma mobile\n\n"
+                        + "  quic mTLS + embedded wireguard\n"
+                        + "  flat terminal stream · touch controls · live pty\n\n"
+                        + "  tap cfg to configure endpoint & keys.",
+                AsciiUi.FG_ACCENT, 13f, false);
+        intro.setLineSpacing(0f, 1.3f);
+        streamFeed.addView(intro);
     }
 
-    private StreamCard appendCard(int kind) {
-        if (streamCards.isEmpty()) {
+    private StreamBlock appendBlock(int kind) {
+        if (streamBlocks.isEmpty()) {
             streamFeed.removeAllViews();
         }
-        StreamCard card = new StreamCard(kind);
-        buildCardViews(card);
-        streamCards.add(card);
-        streamFeed.addView(card.root);
+        StreamBlock block = new StreamBlock(kind);
+        buildBlockViews(block);
+        streamBlocks.add(block);
+        streamFeed.addView(block.root);
 
-        while (streamCards.size() > MAX_STREAM_CARDS) {
-            StreamCard old = streamCards.remove(0);
+        while (streamBlocks.size() > MAX_STREAM_BLOCKS) {
+            StreamBlock old = streamBlocks.remove(0);
             streamFeed.removeView(old.root);
-            if (old == currentAssistantCard) {
-                currentAssistantCard = null;
+            if (old == currentAssistantBlock) {
+                currentAssistantBlock = null;
             }
         }
-        return card;
+        return block;
     }
 
-    private void buildCardViews(StreamCard card) {
+    private void buildBlockViews(StreamBlock block) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int borderColor = card.kind == StreamCard.KIND_YOU
-                ? AsciiUi.FG_BLUE
-                : (card.kind == StreamCard.KIND_S0MA ? AsciiUi.BORDER_MID : AsciiUi.BORDER_DIM);
-        int fillColor = card.kind == StreamCard.KIND_YOU ? AsciiUi.BG_HEADER : AsciiUi.BG_PANEL;
-        root.setBackground(AsciiUi.box(this, fillColor, borderColor));
+        root.setBackgroundColor(AsciiUi.BG_TERM);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(8);
+        lp.bottomMargin = dp(14);
         root.setLayoutParams(lp);
-        card.root = root;
+        block.root = root;
 
-        // ASCII Card Header bar
-        LinearLayout hdr = new LinearLayout(this);
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setBackgroundColor(AsciiUi.BG_HEADER);
-        hdr.setPadding(dp(10), dp(5), dp(10), dp(5));
-
-        String title;
-        int titleColor;
-        if (card.kind == StreamCard.KIND_YOU) {
-            title = "┌─ YOU";
-            titleColor = AsciiUi.FG_BLUE;
-        } else if (card.kind == StreamCard.KIND_S0MA) {
-            title = "┌─ S0MA";
-            titleColor = AsciiUi.FG_GREEN;
-        } else {
-            title = "┌─ SYS";
-            titleColor = AsciiUi.FG_TEAL;
-        }
-        TextView hdrTv = AsciiUi.monoText(this, title, titleColor, 11.5f, true);
-        hdrTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        hdr.addView(hdrTv);
-
-        if (card.kind == StreamCard.KIND_S0MA) {
-            TextView copyAll = AsciiUi.asciiButton(
-                    this, "[ COPY ]", AsciiUi.FG_DIM, AsciiUi.BG_DARK, AsciiUi.BORDER_DIM,
-                    10f, 6, 3, () -> copyToClipboard(card.answer.toString().trim(), "Copied reply"));
-            hdr.addView(copyAll);
-        }
-        root.addView(hdr);
-        root.addView(AsciiUi.hRule(this, borderColor));
-
-        // Collapsible thought accordion (S0MA cards only)
-        if (card.kind == StreamCard.KIND_S0MA) {
-            card.thoughtToggle = AsciiUi.monoText(this, "[▸ THOUGHT]", AsciiUi.FG_DIM, 11.5f, true);
-            card.thoughtToggle.setPadding(dp(10), dp(6), dp(10), dp(6));
-            card.thoughtToggle.setBackgroundColor(AsciiUi.BG_CODE);
-            card.thoughtToggle.setVisibility(View.GONE);
-            card.thoughtToggle.setOnClickListener(v -> {
-                card.reasoningExpanded = !card.reasoningExpanded;
-                updateCardAccordions(card);
+        if (block.kind == StreamBlock.KIND_S0MA) {
+            // Inline tappable thought toggle (no background box, flat terminal text)
+            block.thoughtToggle = AsciiUi.monoText(this, "  > thought", AsciiUi.FG_ACCENT, 12f, false);
+            block.thoughtToggle.setPadding(0, dp(3), 0, dp(3));
+            block.thoughtToggle.setVisibility(View.GONE);
+            block.thoughtToggle.setOnClickListener(v -> {
+                block.reasoningExpanded = !block.reasoningExpanded;
+                updateBlockAccordions(block);
             });
-            root.addView(card.thoughtToggle);
+            root.addView(block.thoughtToggle);
 
-            card.thoughtBody = AsciiUi.monoText(this, "", AsciiUi.FG_DIM, 12f, false);
-            card.thoughtBody.setPadding(dp(12), dp(6), dp(10), dp(8));
-            card.thoughtBody.setBackgroundColor(AsciiUi.BG_CODE);
-            card.thoughtBody.setLineSpacing(0f, 1.2f);
-            card.thoughtBody.setTextIsSelectable(true);
-            card.thoughtBody.setVisibility(View.GONE);
-            root.addView(card.thoughtBody);
+            block.thoughtBody = AsciiUi.monoText(this, "", AsciiUi.FG_MUTED, 12f, false);
+            block.thoughtBody.setPadding(dp(12), dp(2), 0, dp(6));
+            block.thoughtBody.setLineSpacing(0f, 1.25f);
+            block.thoughtBody.setTextIsSelectable(true);
+            block.thoughtBody.setVisibility(View.GONE);
+            root.addView(block.thoughtBody);
 
-            // Collapsible tool/ops accordion
-            card.opsToggle = AsciiUi.monoText(this, "[▸ OPS]", AsciiUi.FG_TEAL, 11.5f, true);
-            card.opsToggle.setPadding(dp(10), dp(6), dp(10), dp(6));
-            card.opsToggle.setBackgroundColor(AsciiUi.BG_DARK);
-            card.opsToggle.setVisibility(View.GONE);
-            card.opsToggle.setOnClickListener(v -> {
-                card.opsExpanded = !card.opsExpanded;
-                updateCardAccordions(card);
+            // Inline tappable ops toggle
+            block.opsToggle = AsciiUi.monoText(this, "  > ops", AsciiUi.FG_ACCENT, 12f, false);
+            block.opsToggle.setPadding(0, dp(3), 0, dp(3));
+            block.opsToggle.setVisibility(View.GONE);
+            block.opsToggle.setOnClickListener(v -> {
+                block.opsExpanded = !block.opsExpanded;
+                updateBlockAccordions(block);
             });
-            root.addView(card.opsToggle);
+            root.addView(block.opsToggle);
 
-            card.opsBody = AsciiUi.monoText(this, "", AsciiUi.FG_DIM, 11.5f, false);
-            card.opsBody.setPadding(dp(12), dp(4), dp(10), dp(8));
-            card.opsBody.setBackgroundColor(AsciiUi.BG_DARK);
-            card.opsBody.setLineSpacing(0f, 1.2f);
-            card.opsBody.setTextIsSelectable(true);
-            card.opsBody.setVisibility(View.GONE);
-            root.addView(card.opsBody);
+            block.opsBody = AsciiUi.monoText(this, "", AsciiUi.FG_MUTED, 11.5f, false);
+            block.opsBody.setPadding(dp(12), dp(2), 0, dp(6));
+            block.opsBody.setLineSpacing(0f, 1.25f);
+            block.opsBody.setTextIsSelectable(true);
+            block.opsBody.setVisibility(View.GONE);
+            root.addView(block.opsBody);
         }
 
-        card.bodyHost = new LinearLayout(this);
-        card.bodyHost.setOrientation(LinearLayout.VERTICAL);
-        card.bodyHost.setPadding(dp(10), dp(8), dp(10), dp(9));
-        root.addView(card.bodyHost);
+        block.bodyHost = new LinearLayout(this);
+        block.bodyHost.setOrientation(LinearLayout.VERTICAL);
+        root.addView(block.bodyHost);
     }
 
-    private void updateCardAccordions(StreamCard card) {
-        if (card.kind != StreamCard.KIND_S0MA) return;
+    private void updateBlockAccordions(StreamBlock block) {
+        if (block.kind != StreamBlock.KIND_S0MA) return;
 
-        String thought = card.reasoning.toString().trim();
+        String thought = block.reasoning.toString().trim();
         if (thought.isEmpty()) {
-            card.thoughtToggle.setVisibility(View.GONE);
-            card.thoughtBody.setVisibility(View.GONE);
+            block.thoughtToggle.setVisibility(View.GONE);
+            block.thoughtBody.setVisibility(View.GONE);
         } else {
             int estTok = Math.max(1, Math.round(thought.length() / 3.8f));
-            String arrow = card.reasoningExpanded ? "▾" : "▸";
-            card.thoughtToggle.setText("[" + arrow + " THOUGHT · ~" + estTok + " tok]");
-            card.thoughtToggle.setVisibility(View.VISIBLE);
-            card.thoughtBody.setText(thought);
-            card.thoughtBody.setVisibility(card.reasoningExpanded ? View.VISIBLE : View.GONE);
+            String arrow = block.reasoningExpanded ? "v" : ">";
+            block.thoughtToggle.setText("  " + arrow + " thought (~" + estTok + " tok)");
+            block.thoughtToggle.setVisibility(View.VISIBLE);
+            block.thoughtBody.setText(thought);
+            block.thoughtBody.setVisibility(block.reasoningExpanded ? View.VISIBLE : View.GONE);
         }
 
-        if (card.ops.isEmpty()) {
-            card.opsToggle.setVisibility(View.GONE);
-            card.opsBody.setVisibility(View.GONE);
+        if (block.ops.isEmpty()) {
+            block.opsToggle.setVisibility(View.GONE);
+            block.opsBody.setVisibility(View.GONE);
         } else {
-            String arrow = card.opsExpanded ? "▾" : "▸";
-            int n = card.ops.size();
-            String last = card.ops.get(n - 1);
-            if (last.length() > 42) last = last.substring(0, 41) + "…";
-            card.opsToggle.setText("[" + arrow + " " + n + (n == 1 ? " OP" : " OPS") + " · " + last + "]");
-            card.opsToggle.setTextColor(card.hasProblemOp ? AsciiUi.FG_AMBER : AsciiUi.FG_TEAL);
-            card.opsToggle.setVisibility(View.VISIBLE);
+            String arrow = block.opsExpanded ? "v" : ">";
+            int n = block.ops.size();
+            String last = block.ops.get(n - 1);
+            if (last.length() > 44) last = last.substring(0, 43) + "…";
+            block.opsToggle.setText("  " + arrow + " " + n + (n == 1 ? " op · " : " ops · ") + last);
+            block.opsToggle.setTextColor(block.hasProblemOp ? AsciiUi.FG_AMBER : AsciiUi.FG_ACCENT);
+            block.opsToggle.setVisibility(View.VISIBLE);
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < card.ops.size(); i++) {
+            for (int i = 0; i < block.ops.size(); i++) {
                 if (i > 0) sb.append('\n');
-                sb.append(card.ops.get(i));
+                sb.append(block.ops.get(i));
             }
-            card.opsBody.setText(sb.toString());
-            card.opsBody.setVisibility(card.opsExpanded ? View.VISIBLE : View.GONE);
+            block.opsBody.setText(sb.toString());
+            block.opsBody.setVisibility(block.opsExpanded ? View.VISIBLE : View.GONE);
         }
     }
 
-    private void renderCardBody(StreamCard card) {
-        updateCardAccordions(card);
-        card.bodyHost.removeAllViews();
+    private void renderBlockBody(StreamBlock block) {
+        updateBlockAccordions(block);
+        block.bodyHost.removeAllViews();
 
-        String text = card.answer.toString().trim();
+        String text = block.answer.toString().trim();
         if (text.isEmpty()) {
-            card.bodyHost.setVisibility(View.GONE);
+            block.bodyHost.setVisibility(View.GONE);
             return;
         }
-        card.bodyHost.setVisibility(View.VISIBLE);
+        block.bodyHost.setVisibility(View.VISIBLE);
 
-        // Split fenced code blocks ```lang ... ``` into inset scrollable ASCII code boxes with [ COPY ]
-        if (card.kind == StreamCard.KIND_S0MA && text.contains("```")) {
+        if (block.kind == StreamBlock.KIND_YOU) {
+            block.bodyHost.addView(makePrefixedProse("you>  ", AsciiUi.FG_BLUE, text, AsciiUi.FG_WHITE, 14.5f));
+        } else if (block.kind == StreamBlock.KIND_SYS) {
+            block.bodyHost.addView(makeProseView(text, AsciiUi.FG_ACCENT, 12.5f));
+        } else if (text.contains("```")) {
             String[] parts = text.split("```", -1);
+            boolean prefixed = false;
             for (int i = 0; i < parts.length; i++) {
                 String seg = parts[i];
                 if (i % 2 == 0) {
                     String trimmed = seg.trim();
                     if (!trimmed.isEmpty()) {
-                        card.bodyHost.addView(makeProseView(trimmed, AsciiUi.FG_MAIN, 14f));
+                        if (!prefixed) {
+                            block.bodyHost.addView(makePrefixedProse("s0ma> ", AsciiUi.FG_GREEN, trimmed, AsciiUi.FG_TEXT, 14.5f));
+                            prefixed = true;
+                        } else {
+                            block.bodyHost.addView(makeProseView(trimmed, AsciiUi.FG_TEXT, 14.5f));
+                        }
                     }
                 } else {
+                    if (!prefixed) {
+                        block.bodyHost.addView(AsciiUi.monoText(this, "s0ma>", AsciiUi.FG_GREEN, 14.5f, true));
+                        prefixed = true;
+                    }
                     String lang = "code";
                     String code = seg;
                     int nl = seg.indexOf('\n');
@@ -856,20 +788,29 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                         }
                     }
                     code = code.replaceAll("\\n+$", "");
-                    card.bodyHost.addView(makeCodeBlockView(lang, code));
+                    block.bodyHost.addView(makeCodeBlockView(lang, code));
                 }
             }
         } else {
-            int fg = card.kind == StreamCard.KIND_SYS ? AsciiUi.FG_TEAL : AsciiUi.FG_MAIN;
-            float sz = card.kind == StreamCard.KIND_SYS ? 12.5f : 14f;
-            card.bodyHost.addView(makeProseView(text, fg, sz));
+            block.bodyHost.addView(makePrefixedProse("s0ma> ", AsciiUi.FG_GREEN, text, AsciiUi.FG_TEXT, 14.5f));
         }
-        card.dirty = false;
+        block.dirty = false;
     }
 
-    private TextView makeProseView(String text, int color, float sp) {
-        TextView tv = AsciiUi.monoText(this, text, color, sp, false);
-        tv.setLineSpacing(0f, 1.25f);
+    private TextView makePrefixedProse(String prefix, int prefixColor, String body, int bodyColor, float sp) {
+        SpannableStringBuilder ssb = new SpannableStringBuilder();
+        ssb.append(prefix);
+        ssb.setSpan(new ForegroundColorSpan(prefixColor), 0, prefix.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ssb.setSpan(new StyleSpan(Typeface.BOLD), 0, prefix.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        int start = ssb.length();
+        ssb.append(body);
+        ssb.setSpan(new ForegroundColorSpan(bodyColor), start, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+        TextView tv = new TextView(this);
+        tv.setText(ssb);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setLineSpacing(0f, 1.32f);
         tv.setTextIsSelectable(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -878,39 +819,50 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         return tv;
     }
 
+    private TextView makeProseView(String text, int color, float sp) {
+        TextView tv = AsciiUi.monoText(this, text, color, sp, false);
+        tv.setLineSpacing(0f, 1.32f);
+        tv.setTextIsSelectable(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(4);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    /** Flat code block with crisp 1dp accent green border on #141414. */
     private View makeCodeBlockView(String lang, String code) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.box(this, AsciiUi.BG_CODE, AsciiUi.BORDER_MID));
+        box.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(6);
+        lp.topMargin = dp(6);
+        lp.bottomMargin = dp(8);
         box.setLayoutParams(lp);
 
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setBackgroundColor(AsciiUi.BG_HEADER);
         hdr.setPadding(dp(8), dp(4), dp(6), dp(4));
 
-        TextView lbl = AsciiUi.monoText(this, "┌─ " + lang.toUpperCase(), AsciiUi.FG_TEAL, 10.5f, true);
+        TextView lbl = AsciiUi.monoText(this, lang, AsciiUi.FG_ACCENT, 11f, true);
         lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         hdr.addView(lbl);
 
         final String copyPayload = code;
-        TextView copyBtn = AsciiUi.asciiButton(
-                this, "[ COPY ]", AsciiUi.FG_GREEN, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN,
-                10f, 6, 3, () -> copyToClipboard(copyPayload, "Copied code block"));
+        TextView copyBtn = AsciiUi.flatButton(
+                this, "copy", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                10.5f, 8, 3, () -> copyToClipboard(copyPayload, "copied code"));
         hdr.addView(copyBtn);
         box.addView(hdr);
-        box.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
+        box.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(true);
-        TextView codeTv = AsciiUi.monoText(this, code, AsciiUi.FG_MAIN, 12f, false);
-        codeTv.setPadding(dp(8), dp(7), dp(8), dp(7));
-        codeTv.setLineSpacing(0f, 1.2f);
+        TextView codeTv = AsciiUi.monoText(this, code, AsciiUi.FG_GREEN, 12.5f, false);
+        codeTv.setPadding(dp(9), dp(8), dp(9), dp(8));
+        codeTv.setLineSpacing(0f, 1.25f);
         codeTv.setTextIsSelectable(true);
         hsv.addView(codeTv);
         box.addView(hsv);
@@ -922,9 +874,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         streamRenderPending = true;
         mainHandler.postDelayed(() -> {
             streamRenderPending = false;
-            for (StreamCard c : streamCards) {
-                if (c.dirty) {
-                    renderCardBody(c);
+            for (StreamBlock b : streamBlocks) {
+                if (b.dirty) {
+                    renderBlockBody(b);
                 }
             }
             if (autoScrollPinned) {
@@ -937,11 +889,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         streamScroll.post(() -> streamScroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    private StreamCard ensureAssistantCard() {
-        if (currentAssistantCard == null) {
-            currentAssistantCard = appendCard(StreamCard.KIND_S0MA);
+    private StreamBlock ensureAssistantBlock() {
+        if (currentAssistantBlock == null) {
+            currentAssistantBlock = appendBlock(StreamBlock.KIND_S0MA);
         }
-        return currentAssistantCard;
+        return currentAssistantBlock;
     }
 
     private void applyEntry(Object entryObj) {
@@ -949,11 +901,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (entryObj instanceof String) {
             String tag = (String) entryObj;
             if ("Turn".equals(tag)) {
-                currentAssistantCard = null;
+                currentAssistantBlock = null;
             } else if ("Pass".equals(tag)) {
-                if (currentAssistantCard != null && currentAssistantCard.answer.length() > 0) {
-                    currentAssistantCard.answer.append("\n");
-                    currentAssistantCard.dirty = true;
+                if (currentAssistantBlock != null && currentAssistantBlock.answer.length() > 0) {
+                    currentAssistantBlock.answer.append("\n");
+                    currentAssistantBlock.dirty = true;
                 }
             }
             return;
@@ -964,45 +916,45 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (obj.has("Operator")) {
             String text = AsciiUi.stripAnsi(obj.optString("Operator", "")).trim();
             if (!text.isEmpty()) {
-                currentAssistantCard = null;
-                StreamCard c = appendCard(StreamCard.KIND_YOU);
-                c.answer.append(text);
-                c.dirty = true;
+                currentAssistantBlock = null;
+                StreamBlock b = appendBlock(StreamBlock.KIND_YOU);
+                b.answer.append(text);
+                b.dirty = true;
             }
         } else if (obj.has("Reasoning")) {
             String text = AsciiUi.stripAnsi(obj.optString("Reasoning", ""));
             if (!text.isEmpty()) {
-                StreamCard c = ensureAssistantCard();
-                c.reasoning.append(text);
-                c.dirty = true;
+                StreamBlock b = ensureAssistantBlock();
+                b.reasoning.append(text);
+                b.dirty = true;
             }
         } else if (obj.has("Answer")) {
             String text = AsciiUi.stripAnsi(obj.optString("Answer", ""));
             if (!text.isEmpty()) {
-                StreamCard c = ensureAssistantCard();
-                c.answer.append(text);
-                c.dirty = true;
+                StreamBlock b = ensureAssistantBlock();
+                b.answer.append(text);
+                b.dirty = true;
             }
         } else if (obj.has("AnswerTail")) {
             String text = AsciiUi.stripAnsi(obj.optString("AnswerTail", ""));
             if (!text.isEmpty()) {
-                StreamCard c = ensureAssistantCard();
-                c.answer.append(text);
-                c.dirty = true;
+                StreamBlock b = ensureAssistantBlock();
+                b.answer.append(text);
+                b.dirty = true;
             }
         } else if (obj.has("Status")) {
             String text = AsciiUi.stripAnsi(obj.optString("Status", "")).trim();
             if (!text.isEmpty()) {
-                StreamCard c = ensureAssistantCard();
-                c.ops.add("[*] " + text);
-                c.dirty = true;
+                StreamBlock b = ensureAssistantBlock();
+                b.ops.add("[*] " + text);
+                b.dirty = true;
             }
         } else if (obj.has("Note")) {
             String text = AsciiUi.stripAnsi(obj.optString("Note", "")).trim();
             if (!text.isEmpty()) {
-                StreamCard c = ensureAssistantCard();
-                c.ops.add("· " + text);
-                c.dirty = true;
+                StreamBlock b = ensureAssistantBlock();
+                b.ops.add("· " + text);
+                b.dirty = true;
             }
         } else if (obj.has("Notice")) {
             JSONObject n = obj.optJSONObject("Notice");
@@ -1013,30 +965,28 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 String display = !brief.isEmpty() ? brief : full;
                 if (!display.isEmpty()) {
                     if ("Ask".equals(mark)) {
-                        // Approvals already have the dedicated pinned banner; log compactly in ops.
-                        StreamCard c = ensureAssistantCard();
-                        c.ops.add("[!] " + display.split("\\n")[0]);
-                        c.dirty = true;
+                        StreamBlock b = ensureAssistantBlock();
+                        b.ops.add("[!] " + display.split("\\n")[0]);
+                        b.dirty = true;
                     } else if ("Problem".equals(mark)) {
-                        StreamCard c = ensureAssistantCard();
-                        c.ops.add("[-] " + display);
-                        c.hasProblemOp = true;
-                        c.dirty = true;
+                        StreamBlock b = ensureAssistantBlock();
+                        b.ops.add("[-] " + display);
+                        b.hasProblemOp = true;
+                        b.dirty = true;
                     } else {
-                        StreamCard c = ensureAssistantCard();
-                        c.ops.add(("Done".equals(mark) ? "[+] " : "[*] ") + display);
-                        c.dirty = true;
+                        StreamBlock b = ensureAssistantBlock();
+                        b.ops.add(("Done".equals(mark) ? "[+] " : "[*] ") + display);
+                        b.dirty = true;
                     }
                 }
             }
         } else if (obj.has("Line")) {
             String text = AsciiUi.stripAnsi(obj.optString("Line", "")).trim();
             if (!text.isEmpty()) {
-                // Skip startup cowsay/banner noise on mobile stream
                 if (text.contains("Hack the planet!") || text.contains("░▒▓██")) return;
-                StreamCard c = appendCard(StreamCard.KIND_SYS);
-                c.answer.append(text);
-                c.dirty = true;
+                StreamBlock b = appendBlock(StreamBlock.KIND_SYS);
+                b.answer.append(text);
+                b.dirty = true;
             }
         } else if (obj.has("Raw")) {
             JSONObject r = obj.optJSONObject("Raw");
@@ -1044,9 +994,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 String text = AsciiUi.stripAnsi(r.optString("text", "")).trim();
                 boolean op = r.optBoolean("operator", false);
                 if (!text.isEmpty() && !text.contains("Hack the planet!") && !text.contains("░▒▓██")) {
-                    StreamCard c = appendCard(op ? StreamCard.KIND_YOU : StreamCard.KIND_SYS);
-                    c.answer.append(text);
-                    c.dirty = true;
+                    StreamBlock b = appendBlock(op ? StreamBlock.KIND_YOU : StreamBlock.KIND_SYS);
+                    b.answer.append(text);
+                    b.dirty = true;
                 }
             }
         }
@@ -1074,7 +1024,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         return "";
     }
 
-    // ------------------------------------------------------------------ Pinned Live Approval Banner
+    // ------------------------------------------------------------------ Flat Pinned Approval Prompt
 
     private void renderApprovals(JSONArray approvals) {
         approvalBannerHost.removeAllViews();
@@ -1099,28 +1049,28 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.boxThick(this, AsciiUi.BG_WARN, AsciiUi.FG_AMBER));
-        box.setPadding(dp(10), dp(8), dp(10), dp(9));
+        box.setBackgroundColor(AsciiUi.BG_TERM);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
 
-        String hdrText = "╔═[!] APPROVAL #" + reqId + " · " + who.toUpperCase()
-                + (more > 0 ? " (+" + more + ")" : "") + " ═╗";
-        box.addView(AsciiUi.monoText(this, hdrText, AsciiUi.FG_AMBER, 12f, true));
+        String hdrText = "! approve #" + reqId + " · " + who
+                + (more > 0 ? " (+" + more + " more)" : "");
+        box.addView(AsciiUi.monoText(this, hdrText, AsciiUi.FG_AMBER, 12.5f, true));
 
         String summary = !head.isEmpty() ? head : what;
         if (!summary.isEmpty()) {
-            TextView sumTv = AsciiUi.monoText(this, summary, AsciiUi.FG_MAIN, 13f, true);
-            sumTv.setPadding(0, dp(4), 0, dp(2));
+            TextView sumTv = AsciiUi.monoText(this, summary, AsciiUi.FG_WHITE, 13f, true);
+            sumTv.setPadding(0, dp(3), 0, dp(2));
             box.addView(sumTv);
         }
 
         if (!warning.trim().isEmpty()) {
-            TextView warnTv = AsciiUi.monoText(this, "[!!!] " + warning.trim(), AsciiUi.FG_RED, 11.5f, true);
+            TextView warnTv = AsciiUi.monoText(this, "WARNING: " + warning.trim(), AsciiUi.FG_RED, 11.5f, true);
             warnTv.setPadding(0, dp(3), 0, dp(3));
             box.addView(warnTv);
         }
 
         if (!why.trim().isEmpty()) {
-            TextView whyTv = AsciiUi.monoText(this, "WHY: " + why.trim(), AsciiUi.FG_DIM, 11.5f, false);
+            TextView whyTv = AsciiUi.monoText(this, "why: " + why.trim(), AsciiUi.FG_MUTED, 11.5f, false);
             whyTv.setPadding(0, dp(2), 0, dp(4));
             box.addView(whyTv);
         }
@@ -1128,13 +1078,14 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (!detail.trim().isEmpty() && !detail.trim().equals(summary.trim())) {
             String shown = detail.trim();
             if (shown.length() > 420) shown = shown.substring(0, 420) + "\n…";
-            TextView cmdTv = AsciiUi.monoText(this, shown, AsciiUi.FG_TEAL, 11.5f, false);
-            cmdTv.setBackground(AsciiUi.box(this, AsciiUi.BG_CODE, AsciiUi.BORDER_MID));
+            TextView cmdTv = AsciiUi.monoText(this, shown, AsciiUi.FG_GREEN, 12f, false);
+            cmdTv.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
             cmdTv.setPadding(dp(8), dp(6), dp(8), dp(6));
             cmdTv.setMaxLines(7);
             cmdTv.setTextIsSelectable(true);
             LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.topMargin = dp(4);
             cLp.bottomMargin = dp(8);
             cmdTv.setLayoutParams(cLp);
             box.addView(cmdTv);
@@ -1142,25 +1093,27 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, dp(4), 0, 0);
 
-        TextView denyBtn = AsciiUi.asciiButton(
-                this, "[ × DENY ]", AsciiUi.FG_RED, AsciiUi.BG_DARK, AsciiUi.FG_RED,
-                12.5f, 10, 10, () -> sendApprovalAnswer(reqId, false));
+        TextView denyBtn = AsciiUi.flatButton(
+                this, "Deny", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
+                13f, 10, 9, () -> sendApprovalAnswer(reqId, false));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         dLp.rightMargin = dp(8);
         denyBtn.setLayoutParams(dLp);
         btnRow.addView(denyBtn);
 
-        TextView approveBtn = AsciiUi.asciiButton(
-                this, "[ ✓ APPROVE ]", AsciiUi.FG_GREEN, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN,
-                12.5f, 10, 10, () -> sendApprovalAnswer(reqId, true));
+        TextView approveBtn = AsciiUi.flatButton(
+                this, "Approve", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                13f, 10, 9, () -> sendApprovalAnswer(reqId, true));
         approveBtn.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f));
         btnRow.addView(approveBtn);
 
         box.addView(btnRow);
         approvalBannerHost.addView(box);
+        approvalBannerHost.addView(AsciiUi.hRule(this, AsciiUi.FG_AMBER));
         approvalBannerHost.setVisibility(View.VISIBLE);
     }
 
@@ -1183,111 +1136,86 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     }
 
-    // ------------------------------------------------------------------ Tab 1: [ ⊞ DECK ]
+    // ------------------------------------------------------------------ Tab 1: Deck (Flat Terminal + Buttons)
 
     private View buildDeckTab() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(AsciiUi.BG_DARK);
+        scroll.setBackgroundColor(AsciiUi.BG_TERM);
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(10), dp(10), dp(10), dp(16));
+        col.setBackgroundColor(AsciiUi.BG_TERM);
+        col.setPadding(dp(14), dp(12), dp(14), dp(20));
 
-        // Live ASCII Eurorack Signal Patchbay faceplate
+        // Flat ASCII patchbay schematic drawn directly onto #0C0C0C
         patchbayAsciiView = AsciiUi.monoText(
                 this,
                 AsciiUi.buildPatchbayAscii("vm", "", false, false, 0, 0, "off", false),
-                AsciiUi.FG_GREEN, 12.5f, true);
-        patchbayAsciiView.setGravity(Gravity.CENTER_HORIZONTAL);
-        patchbayAsciiView.setLineSpacing(0f, 1.2f);
-        patchbayAsciiView.setBackground(AsciiUi.box(this, AsciiUi.BG_CODE, AsciiUi.BORDER_MID));
-        patchbayAsciiView.setPadding(dp(8), dp(10), dp(8), dp(10));
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pbLp.bottomMargin = dp(8);
-        patchbayAsciiView.setLayoutParams(pbLp);
+                AsciiUi.FG_GREEN, 12.5f, false);
+        patchbayAsciiView.setLineSpacing(0f, 1.3f);
+        patchbayAsciiView.setPadding(0, 0, 0, dp(10));
         col.addView(patchbayAsciiView);
 
-        // Last command reply bar
-        deckReplyBanner = AsciiUi.monoText(this, "", AsciiUi.FG_TEAL, 11.5f, true);
-        deckReplyBanner.setBackground(AsciiUi.box(this, AsciiUi.BG_HEADER, AsciiUi.BORDER_MID));
-        deckReplyBanner.setPadding(dp(10), dp(7), dp(10), dp(7));
-        LinearLayout.LayoutParams repLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        repLp.bottomMargin = dp(8);
-        deckReplyBanner.setLayoutParams(repLp);
+        // Last command reply line
+        deckReplyBanner = AsciiUi.monoText(this, "", AsciiUi.FG_GREEN, 12f, false);
+        deckReplyBanner.setPadding(0, dp(2), 0, dp(10));
         deckReplyBanner.setVisibility(View.GONE);
         col.addView(deckReplyBanner);
 
-        // Controls panel
-        LinearLayout ctrlBox = new LinearLayout(this);
-        ctrlBox.setOrientation(LinearLayout.VERTICAL);
-        ctrlBox.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.BORDER_MID));
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cbLp.bottomMargin = dp(10);
-        ctrlBox.setLayoutParams(cbLp);
+        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        TextView ctrlHdr = AsciiUi.monoText(this, "┌─ PATCHBAY CONTROLS", AsciiUi.FG_TEAL, 11.5f, true);
-        ctrlHdr.setBackgroundColor(AsciiUi.BG_HEADER);
-        ctrlHdr.setPadding(dp(10), dp(6), dp(10), dp(6));
-        ctrlBox.addView(ctrlHdr);
-        ctrlBox.addView(AsciiUi.hRule(this, AsciiUi.BORDER_MID));
+        // > controls section
+        TextView ctrlHdr = AsciiUi.monoText(this, "> controls", AsciiUi.FG_GREEN, 14f, true);
+        ctrlHdr.setPadding(0, dp(12), 0, dp(8));
+        col.addView(ctrlHdr);
 
-        addDeckRow(ctrlBox, "reasoning", "REASONING", this::cycleReasoning);
-        addDeckRow(ctrlBox, "subagents", "SUBAGENTS", this::cycleWorkerReasoning);
-        addDeckRow(ctrlBox, "machine",   "MACHINE  ", this::cycleMachineTarget);
-        addDeckRow(ctrlBox, "browser",   "BROWSER  ", this::cycleBrowserAccess);
-        addDeckRow(ctrlBox, "approval",  "APPROVAL ", () -> sendOverviewCommand("/approval " + (ovApproval ? "off" : "on")));
-        addDeckRow(ctrlBox, "loop",      "LOOP     ", () -> sendOverviewCommand("/loop " + (ovLooping ? "off" : "on")));
-        addDeckRow(ctrlBox, "vm",        "VM ACCESS", () -> sendOverviewCommand("/vm " + (ovVmAccess ? "off" : "on")));
-        addDeckRow(ctrlBox, "voice",     "VOICE    ", () -> sendOverviewCommand("/voice " + (ovVoiceOn ? "off" : "on")));
-        col.addView(ctrlBox);
+        addDeckRow(col, "reasoning", "reasoning", this::cycleReasoning);
+        addDeckRow(col, "subagents", "subagents", this::cycleWorkerReasoning);
+        addDeckRow(col, "machine",   "machine",   this::cycleMachineTarget);
+        addDeckRow(col, "browser",   "browser",   this::cycleBrowserAccess);
+        addDeckRow(col, "approval",  "approval",  () -> sendOverviewCommand("/approval " + (ovApproval ? "off" : "on")));
+        addDeckRow(col, "loop",      "loop",      () -> sendOverviewCommand("/loop " + (ovLooping ? "off" : "on")));
+        addDeckRow(col, "vm",        "vm access", () -> sendOverviewCommand("/vm " + (ovVmAccess ? "off" : "on")));
+        addDeckRow(col, "voice",     "voice",     () -> sendOverviewCommand("/voice " + (ovVoiceOn ? "off" : "on")));
 
-        // Telemetry panel
-        LinearLayout telBox = new LinearLayout(this);
-        telBox.setOrientation(LinearLayout.VERTICAL);
-        telBox.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM));
-        LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbLp.bottomMargin = dp(10);
-        telBox.setLayoutParams(tbLp);
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(1, dp(12)));
+        col.addView(spacer);
+        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        TextView telHdr = AsciiUi.monoText(this, "┌─ AGENT TELEMETRY", AsciiUi.FG_TEAL, 11.5f, true);
-        telHdr.setBackgroundColor(AsciiUi.BG_HEADER);
-        telHdr.setPadding(dp(10), dp(6), dp(10), dp(6));
-        telBox.addView(telHdr);
-        telBox.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
+        // > telemetry section
+        TextView telHdr = AsciiUi.monoText(this, "> status", AsciiUi.FG_GREEN, 14f, true);
+        telHdr.setPadding(0, dp(12), 0, dp(6));
+        col.addView(telHdr);
 
-        deckTelemetryView = AsciiUi.monoText(this, "waiting for overview snapshot…", AsciiUi.FG_DIM, 11.5f, false);
-        deckTelemetryView.setPadding(dp(10), dp(8), dp(10), dp(9));
-        deckTelemetryView.setLineSpacing(0f, 1.25f);
+        deckTelemetryView = AsciiUi.monoText(this, "  waiting for snapshot…", AsciiUi.FG_TEXT, 12.5f, false);
+        deckTelemetryView.setLineSpacing(0f, 1.35f);
         deckTelemetryView.setTextIsSelectable(true);
-        telBox.addView(deckTelemetryView);
-        col.addView(telBox);
+        deckTelemetryView.setPadding(0, 0, 0, dp(14));
+        col.addView(deckTelemetryView);
 
-        // Deck quick actions row
+        // Quick action buttons row
         LinearLayout actRow = new LinearLayout(this);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView refBtn = AsciiUi.asciiButton(
-                this, "[ ↻ SYNC ]", AsciiUi.FG_GREEN, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN,
-                11.5f, 8, 9, this::requestOverviewSnapshot);
+        TextView refBtn = AsciiUi.flatButton(
+                this, "sync", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                12.5f, 8, 9, this::requestOverviewSnapshot);
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp1.rightMargin = dp(6);
+        lp1.rightMargin = dp(8);
         refBtn.setLayoutParams(lp1);
         actRow.addView(refBtn);
 
-        TextView compactBtn = AsciiUi.asciiButton(
-                this, "[ /COMPACT ]", AsciiUi.FG_TEAL, AsciiUi.BG_PANEL, AsciiUi.BORDER_MID,
-                11.5f, 8, 9, () -> sendOverviewCommand("/compact"));
+        TextView compactBtn = AsciiUi.flatButton(
+                this, "/compact", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                12.5f, 8, 9, () -> sendOverviewCommand("/compact"));
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp2.rightMargin = dp(6);
+        lp2.rightMargin = dp(8);
         compactBtn.setLayoutParams(lp2);
         actRow.addView(compactBtn);
 
-        TextView sleepBtn = AsciiUi.asciiButton(
-                this, "[ /SLEEP ]", AsciiUi.FG_AMBER, AsciiUi.BG_AMBER, AsciiUi.FG_AMBER,
-                11.5f, 8, 9, () -> sendOverviewCommand("/sleep"));
+        TextView sleepBtn = AsciiUi.flatButton(
+                this, "/sleep", AsciiUi.FG_AMBER, AsciiUi.FG_AMBER, false,
+                12.5f, 8, 9, () -> sendOverviewCommand("/sleep"));
         sleepBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         actRow.addView(sleepBtn);
         col.addView(actRow);
@@ -1300,21 +1228,20 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(7), dp(10), dp(7));
+        row.setPadding(dp(4), dp(6), 0, dp(6));
 
-        TextView lbl = AsciiUi.monoText(this, label, AsciiUi.FG_MAIN, 12.5f, true);
+        TextView lbl = AsciiUi.monoText(this, "> " + label, AsciiUi.FG_TEXT, 13.5f, false);
         lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         row.addView(lbl);
 
-        TextView valBtn = AsciiUi.asciiButton(
-                this, "[ --- ]", AsciiUi.FG_DIM, AsciiUi.BG_DARK, AsciiUi.BORDER_DIM,
-                12f, 12, 8, onTap);
-        valBtn.setMinWidth(dp(120));
+        TextView valBtn = AsciiUi.statefulButton(
+                this, "---", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                12.5f, 14, 8, onTap);
+        valBtn.setMinWidth(dp(118));
         deckToggleBtns.put(key, valBtn);
         row.addView(valBtn);
 
         parent.addView(row);
-        parent.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
     }
 
     private void cycleReasoning() {
@@ -1388,7 +1315,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private void sendOverviewCommand(String cmd) {
         if (!deckConnected || legacyServerMode) {
-            Toast.makeText(this, "Connect to workstation first", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -1404,8 +1331,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             payload.put("Act", act);
             pendingReqKind.put(id, "cmd:" + cmd);
             NativeBridge.nativeSendAttachJson(payload.toString());
-            deckReplyBanner.setText("[*] queued: " + cmd);
-            deckReplyBanner.setTextColor(AsciiUi.FG_TEAL);
+            deckReplyBanner.setText("  queued: " + cmd);
+            deckReplyBanner.setTextColor(AsciiUi.FG_ACCENT);
             deckReplyBanner.setVisibility(View.VISIBLE);
             mainHandler.postDelayed(this::requestOverviewSnapshot, 450);
             mainHandler.postDelayed(this::requestOverviewSnapshot, 1200);
@@ -1448,7 +1375,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 boolean prob = rep.optBoolean("problem", false);
                 String text = AsciiUi.stripAnsi(rep.optString("text", "")).trim();
                 if (!text.isEmpty()) {
-                    deckReplyBanner.setText((prob ? "[×] " : "[✓] ") + text);
+                    deckReplyBanner.setText((prob ? "  ! " : "  ok: ") + text);
                     deckReplyBanner.setTextColor(prob ? AsciiUi.FG_RED : AsciiUi.FG_GREEN);
                     deckReplyBanner.setVisibility(View.VISIBLE);
                 }
@@ -1463,20 +1390,19 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ovMachineTarget, ovMachineClient, ovMachineClientExec,
                 ovBusy || turnActive, ovCtxUsed, ovCtxWindow, ovBrowserAccess, ovApproval));
 
-        setToggleBtn("reasoning", ovReasoning.replace("forced ", "").toUpperCase() + " ▸", AsciiUi.FG_GREEN, true);
-        setToggleBtn("subagents", ovWorkerReasoning.toUpperCase() + " ▸", AsciiUi.FG_TEAL, true);
-        String machLbl = ovMachineTarget.toUpperCase()
-                + ("client".equalsIgnoreCase(ovMachineTarget) && !ovMachineClient.isEmpty() ? "*" : "") + " ▸";
-        setToggleBtn("machine", machLbl, "host".equalsIgnoreCase(ovMachineTarget) ? AsciiUi.FG_AMBER : AsciiUi.FG_GREEN, true);
+        setDeckBtn("reasoning", ovReasoning.replace("forced ", "").toLowerCase() + " >", AsciiUi.FG_GREEN, false);
+        setDeckBtn("subagents", ovWorkerReasoning.toLowerCase() + " >", AsciiUi.FG_GREEN, false);
+        String machLbl = ovMachineTarget.toLowerCase()
+                + ("client".equalsIgnoreCase(ovMachineTarget) && !ovMachineClient.isEmpty() ? "*" : "") + " >";
+        setDeckBtn("machine", machLbl, "host".equalsIgnoreCase(ovMachineTarget) ? AsciiUi.FG_AMBER : AsciiUi.FG_GREEN, false);
 
-        int brColor = "full".equalsIgnoreCase(ovBrowserAccess) ? AsciiUi.FG_GREEN
-                : ("read".equalsIgnoreCase(ovBrowserAccess) ? AsciiUi.FG_TEAL : AsciiUi.FG_DIM);
-        setToggleBtn("browser", ovBrowserAccess.toUpperCase() + " ▸", brColor, !"off".equalsIgnoreCase(ovBrowserAccess));
+        boolean brActive = !"off".equalsIgnoreCase(ovBrowserAccess);
+        setDeckBtn("browser", ovBrowserAccess.toLowerCase() + " >", brActive ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, false);
 
-        setToggleBtn("approval", ovApproval ? "● ON" : "○ OFF", ovApproval ? AsciiUi.FG_AMBER : AsciiUi.FG_DIM, ovApproval);
-        setToggleBtn("loop", ovLooping ? "● ON" : "○ OFF", ovLooping ? AsciiUi.FG_GREEN : AsciiUi.FG_DIM, ovLooping);
-        setToggleBtn("vm", ovVmAccess ? "● ON" : "○ OFF", ovVmAccess ? AsciiUi.FG_GREEN : AsciiUi.FG_RED, ovVmAccess);
-        setToggleBtn("voice", ovVoiceOn ? "● ON" : "○ OFF", ovVoiceOn ? AsciiUi.FG_TEAL : AsciiUi.FG_DIM, ovVoiceOn);
+        setDeckBtn("approval", ovApproval ? "on" : "off", ovApproval ? AsciiUi.FG_AMBER : AsciiUi.FG_ACCENT, ovApproval);
+        setDeckBtn("loop", ovLooping ? "on" : "off", ovLooping ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovLooping);
+        setDeckBtn("vm", ovVmAccess ? "on" : "off", ovVmAccess ? AsciiUi.FG_GREEN : AsciiUi.FG_RED, ovVmAccess);
+        setDeckBtn("voice", ovVoiceOn ? "on" : "off", ovVoiceOn ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovVoiceOn);
 
         if (snap != null) {
             StringBuilder tel = new StringBuilder();
@@ -1489,12 +1415,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             JSONArray mcp = snap.optJSONArray("mcp");
             int mcpCount = mcp != null ? mcp.length() : 0;
 
-            tel.append("GOAL  : ").append(goal.isEmpty() ? "none" : goal).append('\n');
-            tel.append("SLEEP : ").append(sleep.isEmpty() ? "off" : sleep).append('\n');
-            if (!mor.isEmpty()) tel.append("MoR   : ").append(mor).append('\n');
-            if (!modelName.isEmpty()) tel.append("MODEL : ").append(modelName).append('\n');
-            if (!jobs.isEmpty()) tel.append("JOBS  : ").append(jobs).append('\n');
-            tel.append("MCP   : ").append(mcpCount).append(mcpCount == 1 ? " server" : " servers");
+            tel.append("  goal    ").append(goal.isEmpty() ? "none" : goal).append('\n');
+            tel.append("  sleep   ").append(sleep.isEmpty() ? "off" : sleep).append('\n');
+            if (!mor.isEmpty()) tel.append("  mor     ").append(mor).append('\n');
+            if (!modelName.isEmpty()) tel.append("  model   ").append(modelName).append('\n');
+            if (!jobs.isEmpty()) tel.append("  jobs    ").append(jobs).append('\n');
+            tel.append("  mcp     ").append(mcpCount).append(mcpCount == 1 ? " server" : " servers");
             if (mcp != null && mcpCount > 0) {
                 tel.append(" (");
                 for (int i = 0; i < mcpCount; i++) {
@@ -1508,28 +1434,23 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     }
 
-    private void setToggleBtn(String key, String label, int color, boolean active) {
+    private void setDeckBtn(String key, String label, int accent, boolean inverted) {
         TextView btn = deckToggleBtns.get(key);
         if (btn == null) return;
-        btn.setText("[ " + label + " ]");
-        btn.setTextColor(color);
-        btn.setBackground(AsciiUi.box(
-                this,
-                active ? (color == AsciiUi.FG_AMBER ? AsciiUi.BG_AMBER : AsciiUi.BG_ACTIVE) : AsciiUi.BG_DARK,
-                active ? color : AsciiUi.BORDER_DIM
-        ));
+        btn.setText(label);
+        AsciiUi.styleFlatButton(this, btn, accent, accent, inverted);
     }
 
-    // ------------------------------------------------------------------ Tab 2: [ >_ TERM ] (On-Demand PTY)
+    // ------------------------------------------------------------------ Tab 2: Term (On-Demand PTY)
 
     @SuppressLint("SetJavaScriptEnabled")
     private View buildTermTab() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setBackgroundColor(AsciiUi.BG_DARK);
+        col.setBackgroundColor(AsciiUi.BG_TERM);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(AsciiUi.BG_DARK);
+        webView.setBackgroundColor(AsciiUi.BG_TERM);
         webView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
         WebSettings ws = webView.getSettings();
@@ -1543,34 +1464,33 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         webView.loadUrl("file:///android_asset/terminal.html");
         col.addView(webView);
 
-        col.addView(AsciiUi.hRule(this, AsciiUi.BORDER_DIM));
+        col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        // Square ASCII terminal key bar
         HorizontalScrollView scroll = new HorizontalScrollView(this);
-        scroll.setBackgroundColor(AsciiUi.BG_HEADER);
+        scroll.setBackgroundColor(AsciiUi.BG_TERM);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setPadding(dp(5), dp(5), dp(5), dp(5));
+        scroll.setPadding(dp(8), dp(6), dp(8), dp(6));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
 
-        row.addView(makeKeyBtn("ESC", () -> sendRawBytes(new byte[]{0x1b})));
-        row.addView(makeKeyBtn("TAB", () -> sendRawBytes(new byte[]{'\t'})));
-        ctrlBtn = makeKeyBtn("CTRL", this::toggleCtrl);
+        row.addView(makeKeyBtn("esc", () -> sendRawBytes(new byte[]{0x1b})));
+        row.addView(makeKeyBtn("tab", () -> sendRawBytes(new byte[]{'\t'})));
+        ctrlBtn = makeStatefulKeyBtn("ctrl", this::toggleCtrl);
         row.addView(ctrlBtn);
-        altBtn = makeKeyBtn("ALT", this::toggleAlt);
+        altBtn = makeStatefulKeyBtn("alt", this::toggleAlt);
         row.addView(altBtn);
-        row.addView(makeKeyBtn("^C", () -> sendRawBytes(new byte[]{0x03})));
+        row.addView(makeKeyBtn("^c", () -> sendRawBytes(new byte[]{0x03})));
         row.addView(makeKeyBtn("↑", () -> sendAscii("\u001b[A")));
         row.addView(makeKeyBtn("↓", () -> sendAscii("\u001b[B")));
         row.addView(makeKeyBtn("←", () -> sendAscii("\u001b[D")));
         row.addView(makeKeyBtn("→", () -> sendAscii("\u001b[C")));
-        row.addView(makeKeyBtn("ALT+O", () -> sendRawBytes(new byte[]{0x1b, 'o'})));
-        row.addView(makeKeyBtn("ALT+W", () -> sendRawBytes(new byte[]{0x1b, 'w'})));
-        row.addView(makeKeyBtn("ALT+1", () -> sendRawBytes(new byte[]{0x1b, '1'})));
-        row.addView(makeKeyBtn("A-", () -> adjustFontSize(-1)));
-        row.addView(makeKeyBtn("A+", () -> adjustFontSize(1)));
+        row.addView(makeKeyBtn("alt+o", () -> sendRawBytes(new byte[]{0x1b, 'o'})));
+        row.addView(makeKeyBtn("alt+w", () -> sendRawBytes(new byte[]{0x1b, 'w'})));
+        row.addView(makeKeyBtn("alt+1", () -> sendRawBytes(new byte[]{0x1b, '1'})));
+        row.addView(makeKeyBtn("a-", () -> adjustFontSize(-1)));
+        row.addView(makeKeyBtn("a+", () -> adjustFontSize(1)));
         scroll.addView(row);
         col.addView(scroll);
 
@@ -1578,15 +1498,29 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     }
 
     private TextView makeKeyBtn(String label, Runnable action) {
-        TextView tv = AsciiUi.asciiButton(
-                this, "[" + label + "]", AsciiUi.FG_MAIN, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM,
-                11.5f, 8, 7, () -> {
+        TextView tv = AsciiUi.flatButton(
+                this, label, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                12f, 9, 7, () -> {
                     action.run();
                     focusTerminal();
                 });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(4);
+        lp.rightMargin = dp(5);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private TextView makeStatefulKeyBtn(String label, Runnable action) {
+        TextView tv = AsciiUi.statefulButton(
+                this, label, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                12f, 9, 7, () -> {
+                    action.run();
+                    focusTerminal();
+                });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(5);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -1611,14 +1545,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private void syncModButtons() {
         mainHandler.post(() -> {
-            ctrlBtn.setBackground(AsciiUi.box(this,
-                    stickyCtrl ? AsciiUi.BG_ACTIVE : AsciiUi.BG_PANEL,
-                    stickyCtrl ? AsciiUi.FG_GREEN : AsciiUi.BORDER_DIM));
-            ctrlBtn.setTextColor(stickyCtrl ? AsciiUi.FG_GREEN : AsciiUi.FG_MAIN);
-            altBtn.setBackground(AsciiUi.box(this,
-                    stickyAlt ? AsciiUi.BG_ACTIVE : AsciiUi.BG_PANEL,
-                    stickyAlt ? AsciiUi.FG_GREEN : AsciiUi.BORDER_DIM));
-            altBtn.setTextColor(stickyAlt ? AsciiUi.FG_GREEN : AsciiUi.FG_MAIN);
+            AsciiUi.styleFlatButton(this, ctrlBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, stickyCtrl);
+            AsciiUi.styleFlatButton(this, altBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, stickyAlt);
             if (webView != null) {
                 webView.evaluateJavascript("window.s0maSetMods(" + stickyCtrl + "," + stickyAlt + ")", null);
             }
@@ -1652,7 +1580,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("s0ma", text));
-            Toast.makeText(this, "[✓] " + toast, Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, toast, Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1699,14 +1627,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 JSONObject snap = msg.optJSONObject("Snapshot");
                 if (snap == null) return;
                 streamFeed.removeAllViews();
-                streamCards.clear();
-                currentAssistantCard = null;
+                streamBlocks.clear();
+                currentAssistantBlock = null;
 
                 JSONObject disp = snap.optJSONObject("display");
                 if (disp != null) {
                     JSONArray entries = disp.optJSONArray("entries");
                     if (entries != null) {
-                        // Only replay recent tail if snapshot has thousands of entries
                         int start = Math.max(0, entries.length() - 350);
                         for (int i = start; i < entries.length(); i++) {
                             JSONArray tup = entries.optJSONArray(i);
@@ -1733,13 +1660,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     ovMachineClientExec = mc.optBoolean("exec_capable", false);
                 }
 
-                if (streamCards.isEmpty()) {
+                if (streamBlocks.isEmpty()) {
                     renderEmptyWelcome();
                 } else {
                     autoScrollPinned = true;
                     scheduleStreamRender();
                 }
-                // Kick off an overview snapshot so Deck & Patchbay are warm immediately
                 requestOverviewSnapshot();
                 return;
             }
@@ -1763,7 +1689,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                             refreshActivityStrip();
                             break;
                         case "BeginTurn":
-                            currentAssistantCard = null;
+                            currentAssistantBlock = null;
                             break;
                         case "HistoryPurged":
                             renderEmptyWelcome();
@@ -1840,11 +1766,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                                 }
                             }
                         } else if ("approve".equals(kind) || "deny".equals(kind)) {
-                            Toast.makeText(this, "[✓] " + okText, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
                         }
                     } else if (acted.has("Err")) {
                         String err = acted.optString("Err", "error");
-                        Toast.makeText(this, "[×] " + err, Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "error: " + err, Toast.LENGTH_SHORT).show();
                     }
                 }
             }
@@ -1866,14 +1792,14 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     @Override
     public void onStateChanged(String state, String detail) {
         mainHandler.post(() -> {
+            String slug = detail == null ? "" : detail.toLowerCase().replace(" ", "_");
             switch (state) {
                 case "connected":
                     deckConnected = true;
                     legacyServerMode = false;
                     legacyBanner.setVisibility(View.GONE);
-                    statusBadge.setText("[ ● " + detail + " ]");
-                    statusBadge.setTextColor(detail.contains("WG") ? AsciiUi.FG_GREEN : AsciiUi.FG_TEAL);
-                    statusBadge.setBackground(AsciiUi.box(this, AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN));
+                    headerPath.setText("/s0ma/" + slug);
+                    headerPath.setTextColor(AsciiUi.FG_GREEN);
                     if (activeTab == TAB_TERM) {
                         ensureTermStreamOpen();
                     } else if (activeTab == TAB_DECK) {
@@ -1887,23 +1813,20 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     legacyServerMode = true;
                     termOpened = true;
                     legacyBanner.setVisibility(View.VISIBLE);
-                    statusBadge.setText("[ ● " + detail + "·PTY ]");
-                    statusBadge.setTextColor(AsciiUi.FG_AMBER);
-                    statusBadge.setBackground(AsciiUi.box(this, AsciiUi.BG_AMBER, AsciiUi.FG_AMBER));
+                    headerPath.setText("/s0ma/" + slug + "/pty");
+                    headerPath.setTextColor(AsciiUi.FG_AMBER);
                     switchTab(TAB_TERM);
                     break;
                 case "connecting":
                     deckConnected = false;
-                    statusBadge.setText("[ ◐ " + detail + " ]");
-                    statusBadge.setTextColor(AsciiUi.FG_TEAL);
-                    statusBadge.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.FG_TEAL));
+                    headerPath.setText("/s0ma/" + slug);
+                    headerPath.setTextColor(AsciiUi.FG_ACCENT);
                     break;
                 case "error":
                     deckConnected = false;
                     termOpened = false;
-                    statusBadge.setText("[ × ERR ]");
-                    statusBadge.setTextColor(AsciiUi.FG_RED);
-                    statusBadge.setBackground(AsciiUi.box(this, AsciiUi.BG_WARN, AsciiUi.FG_RED));
+                    headerPath.setText("/s0ma/error");
+                    headerPath.setTextColor(AsciiUi.FG_RED);
                     Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
                     break;
                 default:
@@ -1912,9 +1835,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     turnActive = false;
                     refreshComposerMode();
                     refreshActivityStrip();
-                    statusBadge.setText("[ ○ " + detail + " ]");
-                    statusBadge.setTextColor(AsciiUi.FG_DIM);
-                    statusBadge.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.BORDER_DIM));
+                    headerPath.setText("/s0ma/offline");
+                    headerPath.setTextColor(AsciiUi.FG_ACCENT);
                     break;
             }
         });
@@ -1922,10 +1844,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     @Override
     public void onClipboardCopy(String text) {
-        mainHandler.post(() -> copyToClipboard(text, "Copied from s0ma"));
+        mainHandler.post(() -> copyToClipboard(text, "copied from s0ma"));
     }
 
-    // ------------------------------------------------------------------ WebView JS Bridge ([ >_ TERM ])
+    // ------------------------------------------------------------------ WebView JS Bridge
 
     private final class JsTermBridge {
         @JavascriptInterface
@@ -1970,19 +1892,20 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     }
 
-    // ------------------------------------------------------------------ Square ASCII Settings Dialog
+    // ------------------------------------------------------------------ Flat Terminal Settings Dialog
 
     private void showSettingsDialog() {
         Dialog dlg = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(AsciiUi.BG_DARK);
+        scroll.setBackgroundColor(AsciiUi.BG_TERM);
         scroll.setFitsSystemWindows(false);
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(14), dp(14), dp(22));
+        box.setBackgroundColor(AsciiUi.BG_TERM);
+        box.setPadding(dp(16), dp(14), dp(16), dp(24));
 
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             int topI, botI, leftI, rightI;
@@ -2002,140 +1925,139 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 leftI = insets.getSystemWindowInsetLeft();
                 rightI = insets.getSystemWindowInsetRight();
             }
-            box.setPadding(dp(14) + leftI, dp(14) + topI, dp(14) + rightI, dp(22) + botI);
+            box.setPadding(dp(16) + leftI, dp(14) + topI, dp(16) + rightI, dp(24) + botI);
             return insets;
         });
 
-        TextView title = AsciiUi.monoText(this, "╔═[⚙]═ QUIC + WIREGUARD CONFIG ═╗", AsciiUi.FG_GREEN, 14f, true);
-        box.addView(title);
-        TextView sub = AsciiUi.monoText(this, "  mTLS Ed25519 · BoringTun · Multi-Device Native Bus", AsciiUi.FG_DIM, 11f, false);
-        sub.setPadding(0, dp(3), 0, dp(12));
+        box.addView(AsciiUi.monoText(this, "/s0ma/config", AsciiUi.FG_GREEN, 18f, true));
+        TextView sub = AsciiUi.monoText(this, "quic mTLS + embedded boringtun wireguard", AsciiUi.FG_ACCENT, 11.5f, false);
+        sub.setPadding(0, dp(2), 0, dp(12));
         box.addView(sub);
+        box.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
         // 1. Phone Identity
-        LinearLayout idCard = makeSettingsBox("┌─ 1. PHONE IDENTITY (AUTHORIZE OVER SSH)");
-        TextView fpView = AsciiUi.monoText(this, clientFingerprint, AsciiUi.FG_TEAL, 11f, false);
+        box.addView(makeSectionHeading("> 1. phone identity"));
+        TextView fpView = AsciiUi.monoText(this, clientFingerprint, AsciiUi.FG_TEXT, 11.5f, false);
         fpView.setTextIsSelectable(true);
-        fpView.setPadding(0, dp(4), 0, dp(6));
-        idCard.addView(fpView);
+        fpView.setPadding(0, dp(2), 0, dp(6));
+        box.addView(fpView);
 
-        Button copyBoot = AsciiUi.asciiDialogButton(this, "COPY BOOTSTRAP COMMAND", AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN);
+        Button copyBoot = AsciiUi.dialogButton(this, "Copy Bootstrap Command", AsciiUi.FG_GREEN, false);
         copyBoot.setOnClickListener(v -> {
             String dev = (Build.MODEL != null && !Build.MODEL.trim().isEmpty())
                     ? Build.MODEL.trim().replaceAll("[^A-Za-z0-9._-]", "-")
                     : "android";
             String cmd = "~/s0ma/target/release/s0ma --quic-bootstrap " + clientFingerprint + " " + dev;
-            copyToClipboard(cmd, "Copied! Run via SSH & paste JSON reply below");
+            copyToClipboard(cmd, "copied bootstrap command");
         });
-        idCard.addView(copyBoot);
-        box.addView(idCard);
+        box.addView(copyBoot);
 
         // 2. Workstation Endpoint
-        LinearLayout srvCard = makeSettingsBox("┌─ 2. WORKSTATION QUIC ENDPOINT");
-        EditText hostEdit = makeSettingsEdit("Workstation LAN IP or hostname", prefs.getString(KEY_HOST, ""), false);
-        srvCard.addView(hostEdit);
+        box.addView(makeSectionHeading("> 2. workstation endpoint"));
+        EditText hostEdit = makeSettingsEdit("workstation IP or hostname", prefs.getString(KEY_HOST, ""), false);
+        box.addView(hostEdit);
 
-        EditText portEdit = makeSettingsEdit("QUIC UDP Port (42420)", String.valueOf(prefs.getInt(KEY_PORT, 42420)), false);
+        EditText portEdit = makeSettingsEdit("quic UDP port (42420)", String.valueOf(prefs.getInt(KEY_PORT, 42420)), false);
         portEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        srvCard.addView(portEdit);
+        box.addView(portEdit);
 
         EditText pinEdit = makeSettingsEdit(
-                "Server pin (sha256:...) or --quic-bootstrap JSON",
+                "server pin (sha256:...) or --quic-bootstrap JSON",
                 prefs.getString(KEY_SERVER_PIN, ""), true);
         pinEdit.setMinLines(2);
-        srvCard.addView(pinEdit);
+        box.addView(pinEdit);
 
-        TextView pinStatus = AsciiUi.monoText(this, "", AsciiUi.FG_DIM, 11f, false);
+        TextView pinStatus = AsciiUi.monoText(this, "", AsciiUi.FG_ACCENT, 11.5f, false);
         pinStatus.setPadding(0, dp(4), 0, 0);
-        srvCard.addView(pinStatus);
+        box.addView(pinStatus);
 
         Runnable updatePinStatus = () -> {
             String raw = pinEdit.getText().toString().trim();
             if (raw.isEmpty()) {
-                pinStatus.setText("Run copied command via SSH and paste JSON reply here.");
-                pinStatus.setTextColor(AsciiUi.FG_DIM);
+                pinStatus.setText("run bootstrap command over ssh and paste JSON reply here");
+                pinStatus.setTextColor(AsciiUi.FG_MUTED);
                 return;
             }
             String res = NativeBridge.nativeParseServerPin(raw);
             if (res.startsWith("OK:")) {
                 String[] parts = res.substring(3).split("\\|", -1);
                 String fp = parts[0];
-                pinStatus.setText("[✓] VALID PIN: " + fp.substring(0, Math.min(24, fp.length())) + "…");
+                pinStatus.setText("ok: " + fp.substring(0, Math.min(26, fp.length())) + "…");
                 pinStatus.setTextColor(AsciiUi.FG_GREEN);
                 if (parts.length > 1 && !parts[1].isEmpty()) {
                     portEdit.setText(parts[1]);
                 }
             } else {
-                pinStatus.setText("[×] " + res.replaceFirst("^ERR:", ""));
+                pinStatus.setText("err: " + res.replaceFirst("^ERR:", ""));
                 pinStatus.setTextColor(AsciiUi.FG_RED);
             }
         };
         updatePinStatus.run();
         pinEdit.addTextChangedListener(new SimpleTextWatcher(updatePinStatus));
-        box.addView(srvCard);
 
         // 3. Embedded WireGuard
-        LinearLayout wgCard = makeSettingsBox("┌─ 3. EMBEDDED WIREGUARD SPLIT TUNNEL");
+        box.addView(makeSectionHeading("> 3. wireguard split tunnel"));
         RadioGroup modeGroup = new RadioGroup(this);
         modeGroup.setOrientation(RadioGroup.VERTICAL);
         int savedMode = prefs.getInt(KEY_WG_MODE, 0);
         String[] modeLabels = {
-                "AUTO (Direct on LAN, WireGuard off-LAN)",
-                "FORCE EMBEDDED WIREGUARD",
-                "DIRECT LAN ONLY"
+                "auto (LAN direct, WireGuard off-LAN)",
+                "force embedded WireGuard",
+                "direct LAN only"
         };
         for (int idx = 0; idx < modeLabels.length; idx++) {
             RadioButton rb = new RadioButton(this);
             rb.setId(1000 + idx);
             rb.setText(modeLabels[idx]);
-            rb.setTextColor(AsciiUi.FG_MAIN);
+            rb.setTextColor(AsciiUi.FG_TEXT);
             rb.setTypeface(Typeface.MONOSPACE);
-            rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             if (idx == savedMode) rb.setChecked(true);
             modeGroup.addView(rb);
         }
-        wgCard.addView(modeGroup);
+        box.addView(modeGroup);
 
-        Button importWgBtn = AsciiUi.asciiDialogButton(this, "IMPORT WIREGUARD.CONF", AsciiUi.BG_DARK, AsciiUi.FG_TEAL);
+        Button importWgBtn = AsciiUi.dialogButton(this, "Import wireguard.conf", AsciiUi.FG_GREEN, false);
         importWgBtn.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             pick.setType("*/*");
             startActivityForResult(pick, REQ_PICK_WG_CONF);
         });
-        wgCard.addView(importWgBtn);
+        box.addView(importWgBtn);
 
         EditText wgEdit = makeSettingsEdit(
-                "Or paste WireGuard .conf ([Interface] + [Peer])",
+                "or paste wireguard.conf ([Interface] + [Peer])",
                 prefs.getString(KEY_WG_CONF, ""), true);
         wgEdit.setMinLines(4);
         wgEdit.setMaxLines(9);
-        wgCard.addView(wgEdit);
+        box.addView(wgEdit);
 
-        TextView wgStatus = AsciiUi.monoText(this, "", AsciiUi.FG_DIM, 11f, false);
-        wgStatus.setPadding(0, dp(4), 0, 0);
-        wgCard.addView(wgStatus);
+        TextView wgStatus = AsciiUi.monoText(this, "", AsciiUi.FG_ACCENT, 11.5f, false);
+        wgStatus.setPadding(0, dp(4), 0, dp(10));
+        box.addView(wgStatus);
 
         activeWgEdit = wgEdit;
         activeWgStatus = wgStatus;
         Runnable updateWgStatus = () -> refreshWgStatus(wgEdit.getText().toString(), wgStatus);
         updateWgStatus.run();
         wgEdit.addTextChangedListener(new SimpleTextWatcher(updateWgStatus));
-        box.addView(wgCard);
+
+        box.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
         // Save / Close row
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(0, dp(8), 0, 0);
+        actions.setPadding(0, dp(10), 0, 0);
 
-        Button cancelBtn = AsciiUi.asciiDialogButton(this, "CLOSE", AsciiUi.BG_PANEL, AsciiUi.FG_DIM);
+        Button cancelBtn = AsciiUi.dialogButton(this, "Close", AsciiUi.FG_ACCENT, false);
         LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         cLp.rightMargin = dp(8);
         cancelBtn.setLayoutParams(cLp);
         cancelBtn.setOnClickListener(v -> dlg.dismiss());
         actions.addView(cancelBtn);
 
-        Button saveBtn = AsciiUi.asciiDialogButton(this, "SAVE & CONNECT", AsciiUi.BG_ACTIVE, AsciiUi.FG_GREEN);
+        Button saveBtn = AsciiUi.dialogButton(this, "Save & Connect", AsciiUi.FG_GREEN, true);
         saveBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
         saveBtn.setOnClickListener(v -> {
             String h = hostEdit.getText().toString().trim();
@@ -2179,39 +2101,31 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (dw != null) {
             dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             dw.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            dw.setStatusBarColor(AsciiUi.BG_DARK);
-            dw.setNavigationBarColor(AsciiUi.BG_DARK);
+            dw.setStatusBarColor(AsciiUi.BG_TERM);
+            dw.setNavigationBarColor(AsciiUi.BG_TERM);
             dw.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
         dlg.show();
         scroll.requestApplyInsets();
     }
 
-    private LinearLayout makeSettingsBox(String header) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(AsciiUi.box(this, AsciiUi.BG_PANEL, AsciiUi.BORDER_MID));
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
-        card.setLayoutParams(lp);
-        TextView lbl = AsciiUi.monoText(this, header, AsciiUi.FG_GREEN, 11.5f, true);
-        lbl.setPadding(0, 0, 0, dp(4));
-        card.addView(lbl);
-        return card;
+    private TextView makeSectionHeading(String title) {
+        TextView tv = AsciiUi.monoText(this, title, AsciiUi.FG_GREEN, 13.5f, true);
+        tv.setPadding(0, dp(16), 0, dp(6));
+        return tv;
     }
 
+    /** Flat terminal text input with 1dp accent border on #141414. */
     private EditText makeSettingsEdit(String hint, String value, boolean multiline) {
         EditText et = new EditText(this);
         et.setHint(hint);
-        et.setHintTextColor(AsciiUi.FG_DIM);
+        et.setHintTextColor(AsciiUi.FG_MUTED);
         et.setText(value);
-        et.setTextColor(AsciiUi.FG_MAIN);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        et.setTextColor(AsciiUi.FG_GREEN);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         et.setTypeface(Typeface.MONOSPACE);
-        et.setBackground(AsciiUi.box(this, AsciiUi.BG_DARK, AsciiUi.BORDER_DIM));
-        et.setPadding(dp(10), dp(8), dp(10), dp(8));
+        et.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
+        et.setPadding(dp(10), dp(9), dp(10), dp(9));
         if (multiline) {
             et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             et.setGravity(Gravity.TOP | Gravity.START);
@@ -2229,13 +2143,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private void refreshWgStatus(String wgText, TextView statusView) {
         String res = NativeBridge.nativeValidateWgConfig(wgText);
         if ("NONE".equals(res)) {
-            statusView.setText("No WireGuard config (direct LAN QUIC only)");
-            statusView.setTextColor(AsciiUi.FG_DIM);
+            statusView.setText("no wireguard config (direct LAN only)");
+            statusView.setTextColor(AsciiUi.FG_MUTED);
         } else if (res.startsWith("OK:")) {
-            statusView.setText("[✓] " + res.substring(3).trim());
+            statusView.setText("ok: " + res.substring(3).trim());
             statusView.setTextColor(AsciiUi.FG_GREEN);
         } else {
-            statusView.setText("[×] " + res.replaceFirst("^ERR:", ""));
+            statusView.setText("err: " + res.replaceFirst("^ERR:", ""));
             statusView.setTextColor(AsciiUi.FG_RED);
         }
     }
@@ -2258,9 +2172,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     activeWgEdit.setText(content);
                     if (activeWgStatus != null) refreshWgStatus(content, activeWgStatus);
                 }
-                Toast.makeText(this, "[✓] Imported WireGuard config", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "imported wireguard.conf", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
-                Toast.makeText(this, "[×] Failed to read file: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "failed to read file: " + e.getMessage(), Toast.LENGTH_LONG).show();
             }
         }
     }
