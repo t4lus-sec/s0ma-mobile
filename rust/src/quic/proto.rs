@@ -57,6 +57,10 @@ pub struct ClientHello {
 pub struct ServerWelcome {
     pub version: u16,
     pub server_version: String,
+    /// SHA-256 hex digest of the workstation's compiled `s0ma-client` binary
+    /// (for zero-overhead automatic client self-update check on connect).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

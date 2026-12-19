@@ -54,7 +54,9 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -70,9 +72,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private static final int REQ_PICK_WG_CONF = 4201;
 
     private static final int TAB_STREAM = 0;
-    private static final int TAB_PROJECTS = 1;
-    private static final int TAB_OVERVIEW = 2;
-    private static final int TAB_TERM = 3;
+    private static final int TAB_EXPERIMENTS = 1;
+    private static final int TAB_PROJECTS = 2;
+    private static final int TAB_OVERVIEW = 3;
+    private static final int TAB_TERM = 4;
+    private static final int TAB_COUNT = 5;
     private static final int MAX_STREAM_BLOCKS = 90;
     private static final String[] SPINNER = {"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"};
 
@@ -86,18 +90,27 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     // Top flat bar & pinned approval prompt
     private View topBar;
     private TextView headerPath;
+    private TextView workersChip;
     private LinearLayout approvalBannerHost;
 
-    // 4 tab root containers & bottom flat nav bar
+    // 5 tab root containers & bottom flat nav bar
     private int activeTab = TAB_STREAM;
     private View streamView;
+    private View experimentsView;
     private View projectsView;
     private View overviewView;
     private View termView;
+    private ExperimentsController experimentsCtrl;
     private ProjectsController projectsCtrl;
+    private boolean expLiveActive = false;
     private LinearLayout bottomChrome;
     private LinearLayout tabBar;
-    private final TextView[] tabButtons = new TextView[4];
+    private final TextView[] tabButtons = new TextView[TAB_COUNT];
+
+    // Live subagent workers state (from Snapshot.feeds + ToTerminal::Feed)
+    private final Map<String, WorkerFeedState> workerFeeds = new LinkedHashMap<>();
+    private Dialog activeWorkersDialog = null;
+    private LinearLayout activeWorkersDialogBody = null;
 
     // Stream tab (flat terminal flow)
     private ScrollView streamScroll;
@@ -142,6 +155,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private boolean ovVmAccess = true;
     private boolean ovVoiceOn = false;
     private boolean ovBusy = false;
+    private boolean ovDown = false;
+    private String ovCtxError = "";
     private String ovSleepAt = "";
     private String ovTzZone = "";
     private boolean ovGoalSet = false;
@@ -205,6 +220,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
     };
 
+    private final Runnable expPollTick = new Runnable() {
+        @Override
+        public void run() {
+            if (connected && !legacyServerMode && activeTab == TAB_EXPERIMENTS && experimentsCtrl != null) {
+                experimentsCtrl.requestSnapshot();
+                mainHandler.postDelayed(this, 2500);
+            }
+        }
+    };
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -241,6 +266,22 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
 
         streamView = buildStreamTab();
+        experimentsCtrl = new ExperimentsController(this, new ExperimentsController.Host() {
+            @Override
+            public void sendAction(JSONObject action, String reqKind) {
+                sendAttachAction(action, reqKind);
+            }
+            @Override
+            public void toast(String msg) {
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            }
+            @Override
+            public void onLiveActiveChanged(boolean active) {
+                expLiveActive = active;
+                updateExpTabLabel();
+            }
+        });
+        experimentsView = experimentsCtrl.getView();
         projectsCtrl = new ProjectsController(this, new ProjectsController.Host() {
             @Override
             public void sendAction(JSONObject action, String reqKind) {
@@ -250,12 +291,21 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             public void toast(String msg) {
                 Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
             }
+            @Override
+            public void openExperiment(String expName) {
+                switchTab(TAB_EXPERIMENTS);
+                if (experimentsCtrl != null) {
+                    experimentsCtrl.openExperiment(expName);
+                }
+            }
         });
         projectsView = projectsCtrl.getView();
         overviewView = buildOverviewTab();
         termView = buildTermTab();
 
         contentHost.addView(streamView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        contentHost.addView(experimentsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         contentHost.addView(projectsView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -320,6 +370,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     @Override
     public void onBackPressed() {
+        if (activeTab == TAB_EXPERIMENTS && experimentsCtrl != null && experimentsCtrl.handleBack()) {
+            return;
+        }
         if (activeTab == TAB_PROJECTS && projectsCtrl != null && projectsCtrl.handleBack()) {
             return;
         }
@@ -355,6 +408,17 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         headerPath.setOnClickListener(v -> showSettingsDialog());
         bar.addView(headerPath);
 
+        workersChip = AsciiUi.statefulButton(
+                this, "[*] 0w", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                11.5f, 8, 5, this::showWorkersDialog);
+        workersChip.setSingleLine(true);
+        workersChip.setVisibility(View.GONE);
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wLp.rightMargin = dp(6);
+        workersChip.setLayoutParams(wLp);
+        bar.addView(workersChip);
+
         TextView reconnectBtn = AsciiUi.flatButton(
                 this, "↻", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 14f, 10, 5, this::connectNow);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
@@ -374,18 +438,18 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(AsciiUi.BG_TERM);
-        bar.setPadding(dp(8), dp(7), dp(8), dp(7));
+        bar.setPadding(dp(6), dp(7), dp(6), dp(7));
 
-        String[] labels = {"Stream", "Projects", "Overview", "Term"};
-        for (int i = 0; i < 4; i++) {
+        String[] labels = {"Stream", "Exp", "Projects", "Overview", "Term"};
+        for (int i = 0; i < TAB_COUNT; i++) {
             final int idx = i;
             TextView btn = AsciiUi.statefulButton(
                     this, labels[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                    12f, 4, 9, () -> switchTab(idx));
+                    11.5f, 3, 9, () -> switchTab(idx));
             btn.setSingleLine(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-            if (i < 3) lp.rightMargin = dp(5);
+            if (i < TAB_COUNT - 1) lp.rightMargin = dp(4);
             btn.setLayoutParams(lp);
             tabButtons[i] = btn;
             bar.addView(btn);
@@ -393,21 +457,40 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         return bar;
     }
 
+    private void updateExpTabLabel() {
+        TextView btn = tabButtons[TAB_EXPERIMENTS];
+        if (btn == null) return;
+        btn.setText(expLiveActive ? "Exp [*]" : "Exp");
+        boolean sel = (activeTab == TAB_EXPERIMENTS);
+        int border = expLiveActive ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT;
+        AsciiUi.styleFlatButton(this, btn, AsciiUi.FG_GREEN, border, sel);
+    }
+
     private void switchTab(int tab) {
         activeTab = tab;
         streamView.setVisibility(tab == TAB_STREAM ? View.VISIBLE : View.GONE);
+        experimentsView.setVisibility(tab == TAB_EXPERIMENTS ? View.VISIBLE : View.GONE);
         projectsView.setVisibility(tab == TAB_PROJECTS ? View.VISIBLE : View.GONE);
         overviewView.setVisibility(tab == TAB_OVERVIEW ? View.VISIBLE : View.GONE);
         termView.setVisibility(tab == TAB_TERM ? View.VISIBLE : View.GONE);
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < TAB_COUNT; i++) {
             boolean sel = (i == tab);
-            AsciiUi.styleFlatButton(this, tabButtons[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel);
+            int border = (i == TAB_EXPERIMENTS && expLiveActive) ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT;
+            AsciiUi.styleFlatButton(this, tabButtons[i], AsciiUi.FG_GREEN, border, sel);
         }
 
         mainHandler.removeCallbacks(overviewPollTick);
         mainHandler.removeCallbacks(projectsPollTick);
-        if (tab == TAB_PROJECTS && connected && !legacyServerMode && projectsCtrl != null) {
+        mainHandler.removeCallbacks(expPollTick);
+        if (experimentsCtrl != null) {
+            experimentsCtrl.setTabVisible(tab == TAB_EXPERIMENTS);
+        }
+
+        if (tab == TAB_EXPERIMENTS && connected && !legacyServerMode && experimentsCtrl != null) {
+            experimentsCtrl.refreshCurrent();
+            mainHandler.postDelayed(expPollTick, 2500);
+        } else if (tab == TAB_PROJECTS && connected && !legacyServerMode && projectsCtrl != null) {
             projectsCtrl.refreshCurrent();
             mainHandler.postDelayed(projectsPollTick, 3000);
         } else if (tab == TAB_OVERVIEW && connected && !legacyServerMode) {
@@ -648,7 +731,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 this,
                 "s0ma mobile\n\n"
                         + "  quic mTLS + embedded wireguard\n"
-                        + "  stream · overview · live pty\n\n"
+                        + "  stream · exp · projects · overview · pty\n\n"
                         + "  tap cfg to configure endpoint & keys.",
                 AsciiUi.FG_ACCENT, 13f, false);
         intro.setLineSpacing(0f, 1.3f);
@@ -775,42 +858,15 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             block.bodyHost.addView(makePrefixedProse("you>  ", AsciiUi.FG_BLUE, text, AsciiUi.FG_WHITE, 14.5f));
         } else if (block.kind == StreamBlock.KIND_SYS) {
             block.bodyHost.addView(makeProseView(text, AsciiUi.FG_ACCENT, 12.5f));
-        } else if (text.contains("```")) {
-            String[] parts = text.split("```", -1);
-            boolean prefixed = false;
-            for (int i = 0; i < parts.length; i++) {
-                String seg = parts[i];
-                if (i % 2 == 0) {
-                    String trimmed = seg.trim();
-                    if (!trimmed.isEmpty()) {
-                        if (!prefixed) {
-                            block.bodyHost.addView(makePrefixedProse("s0ma> ", AsciiUi.FG_GREEN, trimmed, AsciiUi.FG_TEXT, 14.5f));
-                            prefixed = true;
-                        } else {
-                            block.bodyHost.addView(makeProseView(trimmed, AsciiUi.FG_TEXT, 14.5f));
-                        }
-                    }
-                } else {
-                    if (!prefixed) {
-                        block.bodyHost.addView(AsciiUi.monoText(this, "s0ma>", AsciiUi.FG_GREEN, 14.5f, true));
-                        prefixed = true;
-                    }
-                    String lang = "code";
-                    String code = seg;
-                    int nl = seg.indexOf('\n');
-                    if (nl >= 0) {
-                        String first = seg.substring(0, nl).trim();
-                        if (!first.isEmpty() && first.length() <= 20 && !first.contains(" ")) {
-                            lang = first;
-                            code = seg.substring(nl + 1);
-                        }
-                    }
-                    code = code.replaceAll("\\n+$", "");
-                    block.bodyHost.addView(makeCodeBlockView(lang, code));
-                }
-            }
         } else {
-            block.bodyHost.addView(makePrefixedProse("s0ma> ", AsciiUi.FG_GREEN, text, AsciiUi.FG_TEXT, 14.5f));
+            TextView hdr = AsciiUi.monoText(this, "s0ma>", AsciiUi.FG_GREEN, 13.5f, true);
+            hdr.setPadding(0, 0, 0, dp(3));
+            block.bodyHost.addView(hdr);
+
+            LinearLayout mdHost = new LinearLayout(this);
+            mdHost.setOrientation(LinearLayout.VERTICAL);
+            MarkdownView.renderInto(this, mdHost, text);
+            block.bodyHost.addView(mdHost);
         }
         block.dirty = false;
     }
@@ -846,44 +902,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         lp.bottomMargin = dp(4);
         tv.setLayoutParams(lp);
         return tv;
-    }
-
-    private View makeCodeBlockView(String lang, String code) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
-        lp.bottomMargin = dp(8);
-        box.setLayoutParams(lp);
-
-        LinearLayout hdr = new LinearLayout(this);
-        hdr.setOrientation(LinearLayout.HORIZONTAL);
-        hdr.setGravity(Gravity.CENTER_VERTICAL);
-        hdr.setPadding(dp(8), dp(4), dp(6), dp(4));
-
-        TextView lbl = AsciiUi.monoText(this, lang, AsciiUi.FG_ACCENT, 11f, true);
-        lbl.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-        hdr.addView(lbl);
-
-        final String copyPayload = code;
-        TextView copyBtn = AsciiUi.flatButton(
-                this, "copy", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
-                10.5f, 8, 3, () -> copyToClipboard(copyPayload, "copied code"));
-        hdr.addView(copyBtn);
-        box.addView(hdr);
-        box.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
-
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(true);
-        TextView codeTv = AsciiUi.monoText(this, code, AsciiUi.FG_GREEN, 12.5f, false);
-        codeTv.setPadding(dp(9), dp(8), dp(9), dp(8));
-        codeTv.setLineSpacing(0f, 1.25f);
-        codeTv.setTextIsSelectable(true);
-        hsv.addView(codeTv);
-        box.addView(hsv);
-        return box;
     }
 
     private void scheduleStreamRender() {
@@ -1041,6 +1059,390 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         return "";
     }
 
+    // ------------------------------------------------------------------ Subagent Workers Feed & Dialog
+
+    private static final class WorkerFeedState {
+        int slot;
+        String runId;
+        String task;
+        boolean running;
+        String finishedStatus = "";
+        String paused = "";
+        final List<String> lines = new ArrayList<>();
+        final StringBuilder streamBuf = new StringBuilder();
+        boolean streamIsReasoning = false;
+
+        void addLine(String line) {
+            if (line == null) return;
+            String clean = AsciiUi.stripAnsi(line).trim();
+            if (clean.isEmpty()) return;
+            lines.add(clean);
+            while (lines.size() > 24) lines.remove(0);
+        }
+
+        void flushStream() {
+            if (streamBuf.length() == 0) return;
+            String txt = AsciiUi.stripAnsi(streamBuf.toString()).trim();
+            streamBuf.setLength(0);
+            if (!txt.isEmpty()) {
+                addLine((streamIsReasoning ? "[think] " : "") + txt);
+            }
+        }
+
+        String previewText() {
+            StringBuilder sb = new StringBuilder();
+            int start = Math.max(0, lines.size() - 8);
+            for (int i = start; i < lines.size(); i++) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(lines.get(i));
+            }
+            String live = AsciiUi.stripAnsi(streamBuf.toString()).trim();
+            if (!live.isEmpty()) {
+                if (sb.length() > 0) sb.append('\n');
+                if (live.length() > 260) live = "…" + live.substring(live.length() - 260);
+                sb.append(streamIsReasoning ? "[think] " : "").append(live);
+            }
+            return sb.length() == 0 ? "(waiting for output…)" : sb.toString();
+        }
+    }
+
+    private void applyFeedsSnapshot(JSONArray feeds) {
+        workerFeeds.clear();
+        if (feeds != null) {
+            for (int i = 0; i < feeds.length(); i++) {
+                JSONObject f = feeds.optJSONObject(i);
+                if (f == null) continue;
+                String runId = f.optString("run_id", "");
+                if (runId.isEmpty()) continue;
+                WorkerFeedState w = new WorkerFeedState();
+                w.slot = f.optInt("slot", i + 1);
+                w.runId = runId;
+                w.task = f.optString("task", "");
+                w.paused = f.isNull("paused") ? "" : f.optString("paused", "");
+                if (f.isNull("finished")) {
+                    w.running = true;
+                } else {
+                    w.running = false;
+                    JSONArray fin = f.optJSONArray("finished");
+                    w.finishedStatus = (fin != null && fin.length() >= 2) ? fin.optString(1, "done") : "done";
+                }
+                JSONArray items = f.optJSONArray("items");
+                if (items != null) {
+                    int start = Math.max(0, items.length() - 16);
+                    for (int j = start; j < items.length(); j++) {
+                        appendWorkerItem(w, items.optJSONObject(j));
+                    }
+                }
+                workerFeeds.put(runId, w);
+            }
+        }
+        updateWorkersChip();
+        refreshWorkersDialogIfOpen();
+    }
+
+    private void applyFeedChange(JSONObject ch) {
+        if (ch == null) return;
+        if (ch.has("Begin")) {
+            JSONObject b = ch.optJSONObject("Begin");
+            if (b != null) {
+                String runId = b.optString("run_id", "");
+                if (!runId.isEmpty()) {
+                    WorkerFeedState w = new WorkerFeedState();
+                    w.slot = b.optInt("slot", workerFeeds.size() + 1);
+                    w.runId = runId;
+                    w.task = b.optString("task", "");
+                    w.running = true;
+                    workerFeeds.put(runId, w);
+                }
+            }
+        } else if (ch.has("Stream")) {
+            JSONObject s = ch.optJSONObject("Stream");
+            if (s != null) {
+                WorkerFeedState w = workerFeeds.get(s.optString("run_id", ""));
+                if (w != null) {
+                    boolean isReas = s.optBoolean("reasoning", false);
+                    if (w.streamBuf.length() > 0 && w.streamIsReasoning != isReas) {
+                        w.flushStream();
+                    }
+                    w.streamIsReasoning = isReas;
+                    w.streamBuf.append(s.optString("delta", ""));
+                    if (w.streamBuf.length() > 1600) {
+                        w.streamBuf.delete(0, w.streamBuf.length() - 1000);
+                    }
+                }
+            }
+        } else if (ch.has("Push")) {
+            JSONObject p = ch.optJSONObject("Push");
+            if (p != null) {
+                WorkerFeedState w = workerFeeds.get(p.optString("run_id", ""));
+                if (w != null) {
+                    w.flushStream();
+                    appendWorkerItem(w, p.optJSONObject("item"));
+                }
+            }
+        } else if (ch.has("Finish")) {
+            JSONObject f = ch.optJSONObject("Finish");
+            if (f != null) {
+                WorkerFeedState w = workerFeeds.get(f.optString("run_id", ""));
+                if (w != null) {
+                    w.flushStream();
+                    w.running = false;
+                    w.finishedStatus = f.optString("status", "done");
+                }
+            }
+        } else if (ch.has("Paused")) {
+            JSONObject p = ch.optJSONObject("Paused");
+            if (p != null) {
+                WorkerFeedState w = workerFeeds.get(p.optString("run_id", ""));
+                if (w != null) {
+                    w.paused = p.isNull("paused") ? "" : p.optString("paused", "");
+                }
+            }
+        } else if (ch.has("Forget")) {
+            JSONObject f = ch.optJSONObject("Forget");
+            if (f != null) {
+                workerFeeds.remove(f.optString("run_id", ""));
+            }
+        }
+        updateWorkersChip();
+        refreshWorkersDialogIfOpen();
+    }
+
+    private void appendWorkerItem(WorkerFeedState w, JSONObject item) {
+        if (w == null || item == null) return;
+        if (item.has("Call")) {
+            JSONObject c = item.optJSONObject("Call");
+            if (c != null) {
+                String name = c.optString("name", "tool");
+                String args = clipShort(c.optString("arguments", ""), 80);
+                w.addLine("[*] " + name + (args.isEmpty() ? "" : " " + args));
+            }
+        } else if (item.has("Result")) {
+            w.addLine("[+] " + clipShort(item.optString("Result", ""), 120));
+        } else if (item.has("Text")) {
+            w.addLine(clipShort(item.optString("Text", ""), 180));
+        } else if (item.has("Reasoning")) {
+            String r = clipShort(item.optString("Reasoning", ""), 120);
+            if (!r.isEmpty()) w.addLine("[think] " + r);
+        } else if (item.has("Note")) {
+            w.addLine("[!] " + item.optString("Note", ""));
+        } else if (item.has("Direction")) {
+            JSONObject d = item.optJSONObject("Direction");
+            if (d != null) {
+                String from = d.optString("from", "Operator");
+                String text = clipShort(d.optString("text", ""), 120);
+                w.addLine(from.toLowerCase(Locale.US) + "> " + text);
+            }
+        }
+    }
+
+    private void updateWorkersChip() {
+        if (workersChip == null) return;
+        if (workerFeeds.isEmpty()) {
+            workersChip.setVisibility(View.GONE);
+            return;
+        }
+        int running = 0;
+        for (WorkerFeedState w : workerFeeds.values()) {
+            if (w.running) running++;
+        }
+        workersChip.setVisibility(View.VISIBLE);
+        if (running > 0) {
+            workersChip.setText("[*] " + running + "w");
+            AsciiUi.styleFlatButton(this, workersChip, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, false);
+        } else {
+            workersChip.setText("[+] " + workerFeeds.size() + "w");
+            AsciiUi.styleFlatButton(this, workersChip, AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false);
+        }
+    }
+
+    private void showWorkersDialog() {
+        Dialog dlg = new Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackground(AsciiUi.outline(this, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        outer.setPadding(dp(14), dp(12), dp(14), dp(12));
+
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = AsciiUi.monoText(this, "subagent workers", AsciiUi.FG_GREEN, 14f, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(title);
+        hdr.addView(AsciiUi.flatButton(this, "close", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                11.5f, 9, 4, dlg::dismiss));
+        outer.addView(hdr);
+
+        LinearLayout div = new LinearLayout(this);
+        div.setPadding(0, dp(8), 0, dp(8));
+        div.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
+        outer.addView(div);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(body);
+        outer.addView(scroll);
+
+        activeWorkersDialog = dlg;
+        activeWorkersDialogBody = body;
+        renderWorkersDialogBody();
+
+        dlg.setOnDismissListener(d -> {
+            if (activeWorkersDialog == dlg) {
+                activeWorkersDialog = null;
+                activeWorkersDialogBody = null;
+            }
+        });
+
+        dlg.setContentView(outer);
+        Window dw = dlg.getWindow();
+        if (dw != null) {
+            dw.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
+    }
+
+    private void refreshWorkersDialogIfOpen() {
+        if (activeWorkersDialog != null && activeWorkersDialog.isShowing() && activeWorkersDialogBody != null) {
+            renderWorkersDialogBody();
+        }
+    }
+
+    private void renderWorkersDialogBody() {
+        if (activeWorkersDialogBody == null) return;
+        activeWorkersDialogBody.removeAllViews();
+        if (workerFeeds.isEmpty()) {
+            activeWorkersDialogBody.addView(AsciiUi.monoText(this, "no active or recent workers.", AsciiUi.FG_MUTED, 12.5f, false));
+            return;
+        }
+
+        // Running workers first, then completed
+        List<WorkerFeedState> ordered = new ArrayList<>();
+        for (WorkerFeedState w : workerFeeds.values()) if (w.running) ordered.add(w);
+        for (WorkerFeedState w : workerFeeds.values()) if (!w.running) ordered.add(w);
+
+        for (int i = 0; i < ordered.size(); i++) {
+            final WorkerFeedState w = ordered.get(i);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setPadding(0, i == 0 ? 0 : dp(8), 0, dp(10));
+
+            String mark = w.running
+                    ? (w.paused.isEmpty() ? "[*]" : "[!]")
+                    : ("completed".equalsIgnoreCase(w.finishedStatus) ? "[+]" : "[-]");
+            int mCol = w.running
+                    ? (w.paused.isEmpty() ? AsciiUi.FG_GREEN : AsciiUi.FG_BLUE)
+                    : ("completed".equalsIgnoreCase(w.finishedStatus) ? AsciiUi.FG_ACCENT : AsciiUi.FG_RED);
+            String stateWord = w.running
+                    ? (w.paused.isEmpty() ? "running" : w.paused)
+                    : (w.finishedStatus.isEmpty() ? "done" : w.finishedStatus);
+
+            String firstTaskLine = w.task == null ? "" : w.task.trim().split("\\n")[0];
+            card.addView(AsciiUi.monoText(
+                    this,
+                    mark + " w" + w.slot + " · " + stateWord + " · " + clipShort(w.runId, 16),
+                    mCol, 12.5f, true));
+            if (!firstTaskLine.isEmpty()) {
+                TextView tTv = AsciiUi.monoText(this, clipShort(firstTaskLine, 90), AsciiUi.FG_WHITE, 12f, false);
+                tTv.setPadding(0, dp(2), 0, dp(4));
+                card.addView(tTv);
+            }
+
+            TextView prevTv = AsciiUi.monoText(this, w.previewText(), AsciiUi.FG_TEXT, 11.5f, false);
+            prevTv.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
+            prevTv.setPadding(dp(8), dp(6), dp(8), dp(6));
+            prevTv.setLineSpacing(0f, 1.22f);
+            prevTv.setMaxLines(8);
+            prevTv.setTextIsSelectable(true);
+            card.addView(prevTv);
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setPadding(0, dp(6), 0, 0);
+
+            if (w.running) {
+                TextView steerBtn = AsciiUi.flatButton(
+                        this, "steer", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        11.5f, 10, 5, () -> promptOverviewField(
+                                "steer w" + w.slot, "direction for worker…", "",
+                                text -> { if (!text.isEmpty()) sendWorkerSteer(w.runId, text, false); }));
+                LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                sLp.rightMargin = dp(6);
+                steerBtn.setLayoutParams(sLp);
+                btnRow.addView(steerBtn);
+
+                TextView wrapBtn = AsciiUi.flatButton(
+                        this, "wrap up", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        11.5f, 10, 5, () -> sendWorkerSteer(w.runId, "Wrap up now and report your findings.", true));
+                LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                wLp.rightMargin = dp(6);
+                wrapBtn.setLayoutParams(wLp);
+                btnRow.addView(wrapBtn);
+
+                TextView killBtn = AsciiUi.flatButton(
+                        this, "kill", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
+                        11.5f, 10, 5, () -> sendWorkerKill(w.runId));
+                btnRow.addView(killBtn);
+            } else {
+                TextView forgetBtn = AsciiUi.flatButton(
+                        this, "forget", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
+                        11.5f, 10, 5, () -> sendWorkerForget(w.runId));
+                btnRow.addView(forgetBtn);
+            }
+            card.addView(btnRow);
+
+            activeWorkersDialogBody.addView(card);
+            if (i < ordered.size() - 1) {
+                activeWorkersDialogBody.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
+            }
+        }
+    }
+
+    private void sendWorkerSteer(String runId, String text, boolean wrapUp) {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("run_id", runId);
+            inner.put("text", text);
+            inner.put("wrap_up", wrapUp);
+            JSONObject action = new JSONObject();
+            action.put("Steer", inner);
+            sendAttachAction(action, "worker_mut");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendWorkerKill(String runId) {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("run_id", runId);
+            JSONObject action = new JSONObject();
+            action.put("Kill", inner);
+            sendAttachAction(action, "worker_mut");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void sendWorkerForget(String runId) {
+        try {
+            JSONObject inner = new JSONObject();
+            inner.put("run_id", runId);
+            JSONObject action = new JSONObject();
+            action.put("Forget", inner);
+            sendAttachAction(action, "worker_mut");
+            workerFeeds.remove(runId);
+            updateWorkersChip();
+            refreshWorkersDialogIfOpen();
+        } catch (Exception ignored) {
+        }
+    }
+
     // ------------------------------------------------------------------ Flat Pinned Approval Prompt
 
     private void renderApprovals(JSONArray approvals) {
@@ -1167,12 +1569,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         // Mobile portrait Eurorack Signal Patchbay (exact OG schematic)
         patchbayAsciiView = new TextView(this);
         patchbayAsciiView.setTypeface(Typeface.MONOSPACE);
-        patchbayAsciiView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        patchbayAsciiView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         patchbayAsciiView.setLineSpacing(0f, 1.15f);
         patchbayAsciiView.setGravity(Gravity.CENTER_HORIZONTAL);
         patchbayAsciiView.setPadding(0, dp(2), 0, dp(10));
         patchbayAsciiView.setText(AsciiUi.buildOverviewPatchbay(
-                "vm", "", false, true, false, 0, 0, "off", false, false, false, 0, 0, "auto"));
+                "vm", "", false, true, false, false, 0, 0, "off", false, false, false, 0, 0, "auto"));
         col.addView(patchbayAsciiView);
 
         // Reply banner
@@ -1187,9 +1589,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         addOvButtonRow(col, "subagents",   "subagents",   this::cycleWorkerReasoning);
         addOvButtonRow(col, "loop",        "loop",        () -> sendOverviewCommand("/loop " + (ovLooping ? "off" : "on")));
         addOvButtonRow(col, "approval",    "approval",    () -> sendOverviewCommand("/approval " + (ovApproval ? "off" : "on")));
-        addOvButtonRow(col, "voice",       "voice",       () -> sendOverviewCommand("/voice " + (ovVoiceOn ? "off" : "on")));
-        addOvButtonRow(col, "vm",          "vm access",   () -> sendOverviewCommand("/vm " + (ovVmAccess ? "off" : "on")));
-        addOvButtonRow(col, "browser",     "browser",     this::cycleBrowserAccess);
+        addOvButtonRow(col, "voice",       "voice",        () -> sendOverviewCommand("/voice " + (ovVoiceOn ? "off" : "on")));
+        addOvButtonRow(col, "vm",          "s0ma machine", () -> sendOverviewCommand("/vm " + (ovVmAccess ? "off" : "on")));
+        addOvButtonRow(col, "browser",     "browser",      this::cycleBrowserAccess);
         addOvButtonRow(col, "machine",     "machine",     this::cycleMachineTarget);
         addOvButtonRow(col, "sleep",       "daily sleep", () -> promptOverviewField(
                 "daily sleep", "HHMM (e.g. 0200) or 'off'", ovSleepAt,
@@ -1427,7 +1829,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private void sendAttachAction(JSONObject action, String reqKind) {
         if (!connected || legacyServerMode) {
-            if ("project_mut".equals(reqKind)) {
+            if ("project_mut".equals(reqKind) || "exp_mut".equals(reqKind) || "worker_mut".equals(reqKind)) {
                 Toast.makeText(this, "Not connected", Toast.LENGTH_SHORT).show();
             }
             return;
@@ -1508,6 +1910,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         ovCtxUsed = 0;
         ovCtxWindow = 0;
+        ovCtxError = "";
+        boolean ctxErr = false;
         JSONObject ctxObj = snap.optJSONObject("context");
         if (ctxObj != null && ctxObj.has("Ok")) {
             JSONArray pair = ctxObj.optJSONArray("Ok");
@@ -1515,8 +1919,12 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ovCtxUsed = pair.optLong(0, 0);
                 ovCtxWindow = pair.optLong(1, 0);
             }
+        } else if (ctxObj != null && ctxObj.has("Err")) {
+            ctxErr = true;
+            ovCtxError = ctxObj.optString("Err", "context error");
         }
 
+        boolean modelWarn = false;
         JSONObject model = snap.optJSONObject("model");
         if (model != null) {
             ovModelServer = model.optString("server", "");
@@ -1524,7 +1932,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             ovModelHosted = model.optBoolean("hosted", true);
             ovEmbeddings = model.optBoolean("embeddings", false);
             ovModelWindow = model.isNull("context") ? "" : String.valueOf(model.optLong("context", 0));
+            String warn = model.isNull("warning") ? "" : model.optString("warning", "").trim();
+            modelWarn = !warn.isEmpty();
         }
+        ovDown = snap.optBoolean("restored", false) || ctxErr || modelWarn;
 
         JSONArray mcp = snap.optJSONArray("mcp");
         ovMcpTotal = mcp != null ? mcp.length() : 0;
@@ -1565,7 +1976,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private void refreshOverviewUi(JSONObject snap) {
         patchbayAsciiView.setText(AsciiUi.buildOverviewPatchbay(
                 ovMachineTarget, ovMachineClient, ovMachineClientExec, ovVmAccess,
-                ovBusy || turnActive, ovCtxUsed, ovCtxWindow, ovBrowserAccess,
+                ovBusy || turnActive, ovDown, ovCtxUsed, ovCtxWindow, ovBrowserAccess,
                 ovLooping, ovApproval, ovVoiceOn, ovMcpOk, ovMcpTotal, ovReasoning));
 
         // settings rows
@@ -1586,7 +1997,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         } else if ("client".equalsIgnoreCase(ovMachineTarget)) {
             machLbl = ovMachineClient.isEmpty() ? "client" : clipShort(ovMachineClient, 14);
         } else {
-            machLbl = "its VM";
+            machLbl = "s0ma machine";
         }
         setOvBtn("machine", machLbl, AsciiUi.FG_GREEN, false);
 
@@ -1596,7 +2007,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (snap == null) return;
 
         // s0ma rows
-        if (ovCtxWindow > 0) {
+        if (!ovCtxError.isEmpty()) {
+            setOvVal("context", "[-] " + ovCtxError, AsciiUi.FG_RED);
+        } else if (ovCtxWindow > 0) {
             int pct = (int) Math.min(100, Math.round((ovCtxUsed * 100.0) / ovCtxWindow));
             setOvVal("context", AsciiUi.shortTokens(ovCtxUsed) + " / " + AsciiUi.shortTokens(ovCtxWindow) + " (" + pct + "%)", AsciiUi.FG_TEXT);
         } else {
@@ -1747,10 +2160,15 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         altBtn = makeStatefulKeyBtn("alt", this::toggleAlt);
         row.addView(altBtn);
         row.addView(makeKeyBtn("^c", () -> sendRawBytes(new byte[]{0x03})));
+        row.addView(makeKeyBtn("^o", () -> sendRawBytes(new byte[]{0x0f})));
         row.addView(makeKeyBtn("↑", () -> sendAscii("\u001b[A")));
         row.addView(makeKeyBtn("↓", () -> sendAscii("\u001b[B")));
         row.addView(makeKeyBtn("←", () -> sendAscii("\u001b[D")));
         row.addView(makeKeyBtn("→", () -> sendAscii("\u001b[C")));
+        row.addView(makeKeyBtn("alt+l", () -> sendRawBytes(new byte[]{0x1b, 'l'})));
+        row.addView(makeKeyBtn("alt+p", () -> sendRawBytes(new byte[]{0x1b, 'p'})));
+        row.addView(makeKeyBtn("alt+m", () -> sendRawBytes(new byte[]{0x1b, 'm'})));
+        row.addView(makeKeyBtn("alt+v", () -> sendRawBytes(new byte[]{0x1b, 'v'})));
         row.addView(makeKeyBtn("alt+o", () -> sendRawBytes(new byte[]{0x1b, 'o'})));
         row.addView(makeKeyBtn("alt+w", () -> sendRawBytes(new byte[]{0x1b, 'w'})));
         row.addView(makeKeyBtn("alt+1", () -> sendRawBytes(new byte[]{0x1b, '1'})));
@@ -1868,6 +2286,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         termOpened = false;
         legacyBanner.setVisibility(View.GONE);
         pendingReqKind.clear();
+        workerFeeds.clear();
+        updateWorkersChip();
 
         String devName = (Build.MODEL != null && !Build.MODEL.trim().isEmpty())
                 ? Build.MODEL.trim().replaceAll("[^A-Za-z0-9._-]", "-")
@@ -1916,6 +2336,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 }
 
                 renderApprovals(snap.optJSONArray("approvals"));
+                applyFeedsSnapshot(snap.optJSONArray("feeds"));
                 if (!snap.isNull("machine_target")) {
                     ovMachineTarget = snap.optString("machine_target", "vm").toLowerCase();
                 }
@@ -1988,6 +2409,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 return;
             }
 
+            if (msg.has("Feed")) {
+                applyFeedChange(msg.optJSONObject("Feed"));
+                return;
+            }
+
             if (msg.has("Machine")) {
                 JSONObject m = msg.optJSONObject("Machine");
                 if (m != null) {
@@ -2043,6 +2469,18 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                             if (projectsCtrl != null) {
                                 mainHandler.postDelayed(() -> projectsCtrl.refreshCurrent(), 250);
                             }
+                        } else if ("exp_snapshot".equals(kind)) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleSnapshotJson(okText);
+                        } else if ("exp_live_detail".equals(kind)) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleLiveDetailJson(okText);
+                        } else if ("exp_bench".equals(kind)) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleBenchDiffJson(okText);
+                        } else if ("exp_logs".equals(kind)) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleTrialLogsJson(okText);
+                        } else if ("exp_mut".equals(kind)) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleMutationOk(okText);
+                        } else if ("worker_mut".equals(kind)) {
+                            if (!okText.isEmpty()) Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
                         } else if ("approve".equals(kind) || "deny".equals(kind)) {
                             Toast.makeText(this, okText, Toast.LENGTH_SHORT).show();
                         }
@@ -2050,6 +2488,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                         String err = acted.optString("Err", "error");
                         if (kind != null && kind.startsWith("projects_")) {
                             if (projectsCtrl != null) projectsCtrl.handleError(kind, err);
+                        } else if (kind != null && kind.startsWith("exp_")) {
+                            if (experimentsCtrl != null) experimentsCtrl.handleError(kind, err);
                         } else {
                             Toast.makeText(this, "error: " + err, Toast.LENGTH_SHORT).show();
                         }
@@ -2084,6 +2524,11 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     headerPath.setTextColor(AsciiUi.FG_GREEN);
                     if (activeTab == TAB_TERM) {
                         ensureTermStreamOpen();
+                    } else if (activeTab == TAB_EXPERIMENTS && experimentsCtrl != null) {
+                        experimentsCtrl.setTabVisible(true);
+                        experimentsCtrl.refreshCurrent();
+                        mainHandler.removeCallbacks(expPollTick);
+                        mainHandler.postDelayed(expPollTick, 2500);
                     } else if (activeTab == TAB_PROJECTS && projectsCtrl != null) {
                         projectsCtrl.refreshCurrent();
                         mainHandler.removeCallbacks(projectsPollTick);

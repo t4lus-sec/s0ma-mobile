@@ -37,6 +37,7 @@ final class ProjectsController {
     interface Host {
         void sendAction(JSONObject action, String reqKind);
         void toast(String msg);
+        void openExperiment(String expName);
     }
 
     // Top subtabs matching desktop Alt+P: tree, open, review, verify, done
@@ -626,10 +627,12 @@ final class ProjectsController {
             String mark = n.optString("mark", "");
             final String boardName = n.optString("board_name", "");
             final String boardStage = n.optString("board_stage", "working");
+            final String expNameField = n.optString("exp_name", "");
 
             if (!isVisibleInTree(rel)) continue;
 
             boolean isFolder = "project".equals(kind) || "folder".equals(kind);
+            boolean isExp = "exp".equals(kind) || (!isFolder && name.endsWith(".exp"));
             boolean isOpen = isFolder && openFolders.contains(rel);
 
             LinearLayout row = new LinearLayout(ctx);
@@ -650,12 +653,19 @@ final class ProjectsController {
                 bold = "project".equals(kind);
             } else if ("board".equals(kind)) {
                 if (!mark.isEmpty()) lbl.append(mark).append(" ");
-                else lbl.append("▪ ");
+                else lbl.append("[ ] ");
                 lbl.append(boardName.isEmpty() ? name.replace(".board", "") : boardName);
                 fg = archived ? AsciiUi.FG_MUTED : ("[!]".equals(mark) ? AsciiUi.FG_GREEN : AsciiUi.FG_TEXT);
                 bold = "[!]".equals(mark);
+            } else if (isExp) {
+                String expDisplay = expNameField.isEmpty() ? name.replace(".exp", "") : expNameField;
+                if (!mark.isEmpty()) lbl.append(mark).append(" ");
+                else lbl.append("[*] ");
+                lbl.append(expDisplay);
+                fg = archived ? AsciiUi.FG_MUTED : AsciiUi.FG_GREEN;
+                bold = !archived;
             } else if ("audit".equals(kind)) {
-                lbl.append("◇ ").append(name.replace(".audit", ""));
+                lbl.append("[~] ").append(name.replace(".audit", ""));
                 fg = AsciiUi.FG_MUTED;
             } else {
                 lbl.append(name);
@@ -692,12 +702,19 @@ final class ProjectsController {
 
                 final String targetBoard = boardName.isEmpty() ? name.replace(".board", "") : boardName;
                 row.setOnClickListener(v -> openBoardDetail(targetBoard, boardStage));
+            } else if (isExp) {
+                TextView st = AsciiUi.monoText(ctx, "exp", AsciiUi.FG_ACCENT, 11f, false);
+                st.setPadding(dp(6), 0, dp(2), 0);
+                row.addView(st);
+
+                final String targetExp = expNameField.isEmpty() ? name.replace(".exp", "") : expNameField;
+                row.setOnClickListener(v -> host.openExperiment(targetExp));
             } else {
                 row.setOnClickListener(v -> openFile(rel, name));
             }
 
             row.setOnLongClickListener(v -> {
-                showNodeMenu(rel, name, kind, archived, boardName, boardStage);
+                showNodeMenu(rel, name, kind, archived, boardName, boardStage, expNameField);
                 return true;
             });
 
@@ -705,7 +722,7 @@ final class ProjectsController {
         }
     }
 
-    private void showNodeMenu(String rel, String name, String kind, boolean archived, String boardName, String boardStage) {
+    private void showNodeMenu(String rel, String name, String kind, boolean archived, String boardName, String boardStage, String expNameField) {
         Dialog dlg = new Dialog(ctx, android.R.style.Theme_Material_Dialog_NoActionBar);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
@@ -717,6 +734,7 @@ final class ProjectsController {
         box.addView(AsciiUi.monoText(ctx, rel, AsciiUi.FG_GREEN, 13f, true));
 
         boolean isFolder = "project".equals(kind) || "folder".equals(kind);
+        boolean isExp = "exp".equals(kind) || (!isFolder && name.endsWith(".exp"));
         if (isFolder) {
             Button bIdx = AsciiUi.dialogButton(ctx, "Open / Edit index.md", AsciiUi.FG_GREEN, true);
             bIdx.setOnClickListener(v -> { dlg.dismiss(); openFile(rel, name + "/index.md"); });
@@ -744,6 +762,11 @@ final class ProjectsController {
             final String targetBoard = boardName.isEmpty() ? name.replace(".board", "") : boardName;
             Button bOpen = AsciiUi.dialogButton(ctx, "Open Board", AsciiUi.FG_GREEN, true);
             bOpen.setOnClickListener(v -> { dlg.dismiss(); openBoardDetail(targetBoard, boardStage); });
+            box.addView(bOpen);
+        } else if (isExp) {
+            final String targetExp = expNameField.isEmpty() ? name.replace(".exp", "") : expNameField;
+            Button bOpen = AsciiUi.dialogButton(ctx, "Open Experiment", AsciiUi.FG_GREEN, true);
+            bOpen.setOnClickListener(v -> { dlg.dismiss(); host.openExperiment(targetExp); });
             box.addView(bOpen);
         }
 
@@ -1124,8 +1147,8 @@ final class ProjectsController {
                 row.addView(tv);
 
                 row.addView(AsciiUi.flatButton(
-                        ctx, "×", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
-                        12f, 8, 4, () -> sendUnhint(boardName, hid)));
+                        ctx, "[-]", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
+                        11.5f, 7, 4, () -> sendUnhint(boardName, hid)));
                 detailBody.addView(row);
             }
         }
@@ -1151,7 +1174,7 @@ final class ProjectsController {
                 if (it == null) continue;
                 String st = it.optString("state", "open");
                 String dir = it.optString("direction", "");
-                String glyph = "open".equals(st) ? "○" : ("claimed".equals(st) ? "●" : ("explored".equals(st) ? "✓" : "×"));
+                String glyph = "open".equals(st) ? "[ ]" : ("claimed".equals(st) ? "[*]" : ("explored".equals(st) ? "[+]" : "[-]"));
                 int col = "open".equals(st) || "claimed".equals(st) ? AsciiUi.FG_TEXT : AsciiUi.FG_MUTED;
                 TextView tv = AsciiUi.monoText(ctx, "  " + glyph + " " + dir, col, 12.5f, false);
                 tv.setPadding(0, dp(3), 0, dp(3));
@@ -1220,8 +1243,8 @@ final class ProjectsController {
             row.addView(col);
 
             row.addView(AsciiUi.flatButton(
-                    ctx, "×", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
-                    12f, 8, 4, () -> sendProjectMove(boardName, makeMove("Unnote", "id", nid))));
+                    ctx, "[-]", AsciiUi.FG_RED, AsciiUi.FG_RED, false,
+                    11.5f, 7, 4, () -> sendProjectMove(boardName, makeMove("Unnote", "id", nid))));
 
             detailBody.addView(row);
             detailBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
