@@ -119,7 +119,6 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     private TextView activityLabel;
     private EditText composerInput;
     private TextView sendBtn;
-    private TextView stopBtn;
     private TextView legacyBanner;
 
     private final List<StreamBlock> streamBlocks = new ArrayList<>();
@@ -562,7 +561,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         col.addView(AsciiUi.hRule(this, AsciiUi.FG_ACCENT));
 
-        // Flat terminal prompt composer: > [input] [↑] [■]
+        // Flat terminal prompt composer: > [input] [↑ / ■]
         LinearLayout composer = new LinearLayout(this);
         composer.setOrientation(LinearLayout.HORIZONTAL);
         composer.setGravity(Gravity.BOTTOM);
@@ -589,28 +588,27 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         inLp.rightMargin = dp(8);
         composerInput.setLayoutParams(inLp);
+        composerInput.addTextChangedListener(new SimpleTextWatcher(this::refreshComposerMode));
         composer.addView(composerInput);
 
         sendBtn = AsciiUi.statefulButton(
                 this, "↑", AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true,
-                16f, 14, 7, () -> submitComposer(false));
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sLp.rightMargin = dp(6);
-        sendBtn.setLayoutParams(sLp);
+                16f, 14, 7, () -> {
+                    if (turnActive && !composerHasDraft()) {
+                        sendInterrupt();
+                    } else {
+                        submitComposer(false);
+                    }
+                });
+        sendBtn.setMinWidth(dp(44));
         sendBtn.setOnLongClickListener(v -> {
-            if (turnActive) {
+            if (turnActive && composerHasDraft()) {
                 submitComposer(true);
                 return true;
             }
             return false;
         });
         composer.addView(sendBtn);
-
-        stopBtn = AsciiUi.statefulButton(
-                this, "■", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
-                15f, 13, 8, this::sendInterrupt);
-        composer.addView(stopBtn);
 
         col.addView(composer);
         return col;
@@ -657,14 +655,22 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         Toast.makeText(this, "interrupt sent", Toast.LENGTH_SHORT).show();
     }
 
+    private boolean composerHasDraft() {
+        return composerInput != null && !composerInput.getText().toString().trim().isEmpty();
+    }
+
     private void refreshComposerMode() {
-        sendBtn.setText("↑");
-        if (turnActive) {
-            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_WHITE, AsciiUi.FG_WHITE, true);
-            AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_RED, AsciiUi.FG_RED, false);
+        if (sendBtn == null) return;
+        boolean hasDraft = composerHasDraft();
+        if (turnActive && !hasDraft) {
+            sendBtn.setText("■");
+            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_RED, AsciiUi.FG_RED, false);
+        } else if (turnActive) {
+            sendBtn.setText("↑");
+            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_WARN, AsciiUi.FG_WARN, true);
         } else {
+            sendBtn.setText("↑");
             AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true);
-            AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false);
         }
     }
 
