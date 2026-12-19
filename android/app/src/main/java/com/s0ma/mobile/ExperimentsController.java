@@ -202,7 +202,7 @@ final class ExperimentsController {
         for (int i = 0; i < MODE_LABELS.length; i++) {
             final int idx = i;
             TextView b = AsciiUi.statefulButton(
-                    ctx, MODE_LABELS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeMode,
+                    ctx, MODE_LABELS[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == activeMode,
                     12f, 10, 6, () -> selectMode(idx, true));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -237,14 +237,14 @@ final class ExperimentsController {
         liveToolbar.setBackgroundColor(AsciiUi.BG_TERM);
         liveToolbar.setPadding(dp(10), dp(6), dp(10), dp(6));
 
-        TextView slashLbl = AsciiUi.monoText(ctx, "/", AsciiUi.FG_GREEN, 14f, true);
+        TextView slashLbl = AsciiUi.monoText(ctx, "/", AsciiUi.FG_TEAL, 14f, true);
         slashLbl.setPadding(dp(2), 0, dp(6), 0);
         liveToolbar.addView(slashLbl);
 
         liveSearchInput = new EditText(ctx);
         liveSearchInput.setHint("filter live runs…");
         liveSearchInput.setHintTextColor(AsciiUi.FG_MUTED);
-        liveSearchInput.setTextColor(AsciiUi.FG_GREEN);
+        liveSearchInput.setTextColor(AsciiUi.FG_TEAL);
         liveSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         liveSearchInput.setTypeface(Typeface.MONOSPACE);
         liveSearchInput.setSingleLine(true);
@@ -261,7 +261,7 @@ final class ExperimentsController {
         liveToolbar.addView(liveSearchInput);
 
         TextView addUrlBtn = AsciiUi.flatButton(
-                ctx, "+ url", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "+ url", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11.5f, 8, 5, () -> promptText("connect remote /v1/live", "http://host:port/v1/live",
                         url -> sendExpMut(makeObj("ConnectLiveUrl", "url", url))));
         LinearLayout.LayoutParams auLp = new LinearLayout.LayoutParams(
@@ -271,7 +271,7 @@ final class ExperimentsController {
         liveToolbar.addView(addUrlBtn);
 
         TextView refreshBtn = AsciiUi.flatButton(
-                ctx, "↻", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "↻", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 13f, 9, 4, () -> {
                     sendExpOp("RefreshLive", "exp_mut");
                     requestSnapshot();
@@ -341,7 +341,7 @@ final class ExperimentsController {
         for (int i = 0; i < BENCH_FILTER_KEYS.length; i++) {
             final int idx = i;
             TextView fb = AsciiUi.statefulButton(
-                    ctx, BENCH_FILTER_LABELS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == 0,
+                    ctx, BENCH_FILTER_LABELS[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == 0,
                     11f, 8, 4, () -> {
                         benchFilter = BENCH_FILTER_KEYS[idx];
                         benchSampleIdx = 0;
@@ -359,7 +359,7 @@ final class ExperimentsController {
         benchSearchInput = new EditText(ctx);
         benchSearchInput.setHint("/ search…");
         benchSearchInput.setHintTextColor(AsciiUi.FG_MUTED);
-        benchSearchInput.setTextColor(AsciiUi.FG_GREEN);
+        benchSearchInput.setTextColor(AsciiUi.FG_TEAL);
         benchSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         benchSearchInput.setTypeface(Typeface.MONOSPACE);
         benchSearchInput.setSingleLine(true);
@@ -426,7 +426,7 @@ final class ExperimentsController {
         chatHdr.setPadding(dp(10), dp(7), dp(10), dp(7));
 
         TextView chatBackBtn = AsciiUi.flatButton(
-                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "←", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 14f, 10, 5, this::closeLiveDetail);
         LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -437,7 +437,7 @@ final class ExperimentsController {
         LinearLayout chatTitleCol = new LinearLayout(ctx);
         chatTitleCol.setOrientation(LinearLayout.VERTICAL);
         chatTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        liveChatTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 13.5f, true);
+        liveChatTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_TEAL, 13.5f, true);
         liveChatTitle.setSingleLine(true);
         liveChatSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11f, false);
         liveChatSub.setSingleLine(true);
@@ -462,21 +462,21 @@ final class ExperimentsController {
         LinearLayout chatToggles = new LinearLayout(ctx);
         chatToggles.setOrientation(LinearLayout.HORIZONTAL);
 
-        chatThinkBtn = AsciiUi.statefulButton(ctx, "think", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        chatThinkBtn = AsciiUi.statefulButton(ctx, "think", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11f, 9, 4, () -> {
                     chatExpandAllThoughts = !chatExpandAllThoughts;
                     chatTurnThoughtOverride.clear();
                     updateChatToggleBtns();
                     renderLiveDetail();
                 });
-        chatToolOutBtn = AsciiUi.statefulButton(ctx, "tool out", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        chatToolOutBtn = AsciiUi.statefulButton(ctx, "tool out", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11f, 9, 4, () -> {
                     chatExpandAllToolOut = !chatExpandAllToolOut;
                     chatExpandedTools.clear();
                     updateChatToggleBtns();
                     renderLiveDetail();
                 });
-        chatFollowBtn = AsciiUi.statefulButton(ctx, "follow", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, true,
+        chatFollowBtn = AsciiUi.statefulButton(ctx, "follow", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, true,
                 11f, 9, 4, () -> {
                     chatFollow = !chatFollow;
                     updateChatToggleBtns();
@@ -484,7 +484,7 @@ final class ExperimentsController {
                         liveChatScroll.post(() -> liveChatScroll.fullScroll(View.FOCUS_DOWN));
                     }
                 });
-        chatRawBtn = AsciiUi.statefulButton(ctx, "raw", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        chatRawBtn = AsciiUi.statefulButton(ctx, "raw", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11f, 9, 4, () -> {
                     chatRawMode = !chatRawMode;
                     updateChatToggleBtns();
@@ -527,7 +527,7 @@ final class ExperimentsController {
         srcHdr.setPadding(dp(10), dp(7), dp(10), dp(7));
 
         TextView srcBackBtn = AsciiUi.flatButton(
-                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "←", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 14f, 10, 5, this::closeSourceLog);
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -538,7 +538,7 @@ final class ExperimentsController {
         LinearLayout srcTitleCol = new LinearLayout(ctx);
         srcTitleCol.setOrientation(LinearLayout.VERTICAL);
         srcTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        sourceLogTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 13.5f, true);
+        sourceLogTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_TEAL, 13.5f, true);
         sourceLogTitle.setSingleLine(true);
         sourceLogSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11f, false);
         sourceLogSub.setSingleLine(true);
@@ -577,7 +577,7 @@ final class ExperimentsController {
         bsHdr.setPadding(dp(10), dp(7), dp(10), dp(7));
 
         TextView bsBackBtn = AsciiUi.flatButton(
-                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "←", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 14f, 10, 5, this::closeBenchSample);
         LinearLayout.LayoutParams bsbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -588,7 +588,7 @@ final class ExperimentsController {
         LinearLayout bsTitleCol = new LinearLayout(ctx);
         bsTitleCol.setOrientation(LinearLayout.VERTICAL);
         bsTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        benchSampleTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 13.5f, true);
+        benchSampleTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_TEAL, 13.5f, true);
         benchSampleTitle.setSingleLine(true);
         benchSampleSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11f, false);
         benchSampleSub.setSingleLine(true);
@@ -596,7 +596,7 @@ final class ExperimentsController {
         bsTitleCol.addView(benchSampleSub);
         bsHdr.addView(bsTitleCol);
 
-        benchPrevBtn = AsciiUi.flatButton(ctx, "<", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        benchPrevBtn = AsciiUi.flatButton(ctx, "<", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 12f, 9, 5, () -> stepBenchSample(-1));
         LinearLayout.LayoutParams bpLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -604,7 +604,7 @@ final class ExperimentsController {
         benchPrevBtn.setLayoutParams(bpLp);
         bsHdr.addView(benchPrevBtn);
 
-        benchNextBtn = AsciiUi.flatButton(ctx, ">", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        benchNextBtn = AsciiUi.flatButton(ctx, ">", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 12f, 9, 5, () -> stepBenchSample(1));
         LinearLayout.LayoutParams bnLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -707,7 +707,7 @@ final class ExperimentsController {
         if (byUser) userSelectedMode = true;
         activeMode = mode;
         for (int i = 0; i < modeBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, modeBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == mode);
+            AsciiUi.styleFlatButton(ctx, modeBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == mode);
         }
         livePanel.setVisibility(mode == MODE_LIVE ? View.VISIBLE : View.GONE);
         treePanel.setVisibility(mode == MODE_TREE ? View.VISIBLE : View.GONE);
@@ -1143,7 +1143,7 @@ final class ExperimentsController {
         parentRow.addView(infoCol);
 
         TextView logBtn = AsciiUi.flatButton(
-                ctx, "log", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "log", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 10.5f, 7, 3, () -> openSourceLog(srcId));
         LinearLayout.LayoutParams lbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1153,7 +1153,7 @@ final class ExperimentsController {
 
         TextView archBtn = AsciiUi.flatButton(
                 ctx, isArchived ? "unarch" : "arch",
-                isArchived ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT,
+                isArchived ? AsciiUi.FG_TEAL : AsciiUi.FG_ACCENT,
                 AsciiUi.FG_ACCENT, false,
                 10.5f, 7, 3, () -> sendExpMut(makeObj("ArchiveLive", "source_id", srcId, "archived", !isArchived)));
         LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
@@ -1263,11 +1263,11 @@ final class ExperimentsController {
     }
 
     private void updateChatToggleBtns() {
-        AsciiUi.styleFlatButton(ctx, chatThinkBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, chatExpandAllThoughts);
-        AsciiUi.styleFlatButton(ctx, chatToolOutBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, chatExpandAllToolOut);
-        AsciiUi.styleFlatButton(ctx, chatFollowBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, chatFollow);
+        AsciiUi.styleFlatButton(ctx, chatThinkBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, chatExpandAllThoughts);
+        AsciiUi.styleFlatButton(ctx, chatToolOutBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, chatExpandAllToolOut);
+        AsciiUi.styleFlatButton(ctx, chatFollowBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, chatFollow);
         chatRawBtn.setText(chatRawMode ? "md" : "raw");
-        AsciiUi.styleFlatButton(ctx, chatRawBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, chatRawMode);
+        AsciiUi.styleFlatButton(ctx, chatRawBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, chatRawMode);
     }
 
     private void renderLiveDetail() {
@@ -1534,7 +1534,7 @@ final class ExperimentsController {
 
         TextView archBtn = AsciiUi.flatButton(
                 ctx, isArchived ? "unarchive" : "archive",
-                AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11.5f, 10, 6, () -> sendExpMut(makeObj("ArchiveLive", "source_id", srcId, "archived", !isArchived)));
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1558,7 +1558,7 @@ final class ExperimentsController {
         if (aggTokS > 0.1) addInfoRow(sourceLogBody, "speed", String.format(Locale.US, "%.1f tok/s", aggTokS));
         if (!remUrl.isEmpty()) addInfoRow(sourceLogBody, "url", remUrl);
 
-        TextView tailHdr = AsciiUi.monoText(ctx, "server tail", AsciiUi.FG_GREEN, 12.5f, true);
+        TextView tailHdr = AsciiUi.monoText(ctx, "server tail", AsciiUi.FG_TEAL, 12.5f, true);
         tailHdr.setPadding(0, dp(12), 0, dp(6));
         sourceLogBody.addView(tailHdr);
 
@@ -1703,7 +1703,7 @@ final class ExperimentsController {
                 boolean proposed = "proposed".equalsIgnoreCase(e.optString("status", ""));
                 String lbl = (proposed ? "[?] " : "") + name;
                 TextView pill = AsciiUi.statefulButton(
-                        ctx, lbl, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel,
+                        ctx, lbl, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, sel,
                         11.5f, 9, 5, () -> {
                             selectedExpName = name;
                             selectedTrialId = null;
@@ -1741,14 +1741,14 @@ final class ExperimentsController {
             LinearLayout banner = new LinearLayout(ctx);
             banner.setOrientation(LinearLayout.HORIZONTAL);
             banner.setGravity(Gravity.CENTER_VERTICAL);
-            banner.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_GREEN));
+            banner.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_WARN));
             banner.setPadding(dp(10), dp(8), dp(10), dp(8));
             LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             bLp.bottomMargin = dp(8);
             banner.setLayoutParams(bLp);
 
-            TextView msg = AsciiUi.monoText(ctx, "[!] proposed experiment: " + expName, AsciiUi.FG_GREEN, 12f, true);
+            TextView msg = AsciiUi.monoText(ctx, "[!] proposed experiment: " + expName, AsciiUi.FG_WARN, 12f, true);
             msg.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             banner.addView(msg);
 
@@ -1759,7 +1759,7 @@ final class ExperimentsController {
         }
 
         // Experiment header
-        TextView expHdr = AsciiUi.monoText(ctx, expName + " · " + status, AsciiUi.FG_GREEN, 13.5f, true);
+        TextView expHdr = AsciiUi.monoText(ctx, expName + " · " + status, AsciiUi.FG_TEAL, 13.5f, true);
         treeBody.addView(expHdr);
         if (!title.isEmpty() && !title.equals(expName)) {
             TextView tTv = AsciiUi.monoText(ctx, title, AsciiUi.FG_WHITE, 12.5f, false);
@@ -1852,7 +1852,7 @@ final class ExperimentsController {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_BLUE));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_WARN));
         box.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1863,7 +1863,7 @@ final class ExperimentsController {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         col.addView(AsciiUi.monoText(
-                ctx, "[!] suite: " + project + " (" + count + " benches)", AsciiUi.FG_BLUE, 12f, true));
+                ctx, "[!] suite: " + project + " (" + count + " benches)", AsciiUi.FG_WARN, 12f, true));
         if (!goal.isEmpty()) {
             col.addView(AsciiUi.monoText(ctx, clip(goal, 80), AsciiUi.FG_TEXT, 11.5f, false));
         }
@@ -1898,13 +1898,13 @@ final class ExperimentsController {
         });
 
         SpannableStringBuilder left = new SpannableStringBuilder();
-        if (sel) appendSpan(left, "> ", AsciiUi.FG_GREEN, true);
+        if (sel) appendSpan(left, "> ", AsciiUi.FG_TEAL, true);
         if (isArchived) {
             appendSpan(left, "[~] ", AsciiUi.FG_MUTED, false);
         } else {
             appendSpan(left, statusMark + " ", AsciiUi.markColor(statusMark), true);
         }
-        appendSpan(left, tid, isArchived ? AsciiUi.FG_MUTED : (sel ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE), true);
+        appendSpan(left, tid, isArchived ? AsciiUi.FG_MUTED : (sel ? AsciiUi.FG_TEAL : AsciiUi.FG_WHITE), true);
         if (!title.isEmpty()) {
             appendSpan(left, " " + clip(title, 26), isArchived ? AsciiUi.FG_MUTED : AsciiUi.FG_TEXT, false);
         }
@@ -1960,7 +1960,7 @@ final class ExperimentsController {
         treeBody.addView(AsciiUi.monoText(
                 ctx,
                 tid + " · " + status + " · " + review + (parentId.isEmpty() ? "" : " · parent:" + parentId),
-                AsciiUi.FG_GREEN, 12.5f, true));
+                AsciiUi.FG_TEAL, 12.5f, true));
         if (!title.isEmpty()) {
             TextView tv = AsciiUi.monoText(ctx, title, AsciiUi.FG_WHITE, 12.5f, false);
             tv.setPadding(0, dp(3), 0, dp(4));
@@ -2003,7 +2003,7 @@ final class ExperimentsController {
                 TextView pill = AsciiUi.flatButton(
                         ctx,
                         bName + " " + formatScore(score),
-                        hasFile ? AsciiUi.FG_GREEN : AsciiUi.FG_TEXT,
+                        hasFile ? AsciiUi.FG_TEAL : AsciiUi.FG_TEXT,
                         AsciiUi.FG_ACCENT, false,
                         11.5f, 8, 4, () -> {
                             selectedBenchKey = bName;
@@ -2072,18 +2072,18 @@ final class ExperimentsController {
                             sendExpMut(makeObj("RejectTrial", "experiment", expName, "trial_id", tid))));
         }
 
-        addTreeAction("branch", AsciiUi.FG_GREEN, false, () ->
+        addTreeAction("branch", AsciiUi.FG_TEAL, false, () ->
                 promptText("branch from " + tid, "hypothesis / instruction…", text ->
                         sendExpMut(makeObj("BranchTrial", "experiment", expName, "parent_id", tid, "instruction", text))));
 
-        addTreeAction("incumbent", AsciiUi.FG_GREEN, false, () ->
+        addTreeAction("incumbent", AsciiUi.FG_TEAL, false, () ->
                 sendExpMut(makeObj("TagTrial", "experiment", expName, "trial_id", tid, "tag", "incumbent")));
 
         addTreeAction(archived ? "unarchive" : "archive", AsciiUi.FG_ACCENT, false, () ->
                 sendExpMut(makeObj("TagTrial", "experiment", expName, "trial_id", tid,
                         "tag", archived ? "unreviewed" : "archived")));
 
-        addTreeAction("full eval", AsciiUi.FG_GREEN, false, () ->
+        addTreeAction("full eval", AsciiUi.FG_TEAL, false, () ->
                 confirmAction("Run full benchmark suite on " + expName + "/" + tid + "?", () ->
                         sendExpMut(makeObj("FullEval", "experiment", expName, "trial_id", tid))));
 
@@ -2091,7 +2091,7 @@ final class ExperimentsController {
                 confirmAction("Stop running trial " + expName + "/" + tid + "?", () ->
                         sendExpMut(makeObj("StopTrial", "experiment", expName, "trial_id", tid))));
 
-        addTreeAction("comment", AsciiUi.FG_GREEN, false, () ->
+        addTreeAction("comment", AsciiUi.FG_TEAL, false, () ->
                 promptText("comment on " + tid, "operator note…", text ->
                         sendExpMut(makeObj("CommentTrial", "experiment", expName, "trial_id", tid, "text", text))));
     }
@@ -2110,7 +2110,7 @@ final class ExperimentsController {
     private void updateBenchFilterBtns() {
         for (int i = 0; i < BENCH_FILTER_KEYS.length; i++) {
             boolean sel = BENCH_FILTER_KEYS[i].equals(benchFilter);
-            AsciiUi.styleFlatButton(ctx, benchFilterBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel);
+            AsciiUi.styleFlatButton(ctx, benchFilterBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, sel);
         }
     }
 
@@ -2135,7 +2135,7 @@ final class ExperimentsController {
                 final String k = keys.optString(i, "");
                 boolean sel = k.equals(selectedBenchKey) || (selectedBenchKey == null && i == 0);
                 TextView pill = AsciiUi.statefulButton(
-                        ctx, k, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, sel,
+                        ctx, k, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, sel,
                         11.5f, 9, 4, () -> {
                             selectedBenchKey = k;
                             benchSampleIdx = 0;
@@ -2413,7 +2413,7 @@ final class ExperimentsController {
         String gitDiff = AsciiUi.stripAnsi(lastTrialLogs.optString("git_diff", ""));
         String runLog = AsciiUi.stripAnsi(lastTrialLogs.optString("run_log", ""));
 
-        logsBody.addView(AsciiUi.monoText(ctx, exp + " / " + tid, AsciiUi.FG_GREEN, 13.5f, true));
+        logsBody.addView(AsciiUi.monoText(ctx, exp + " / " + tid, AsciiUi.FG_TEAL, 13.5f, true));
         addInfoRow(logsBody, "commit", commit.isEmpty() ? "(none)" : commit);
         addInfoRow(logsBody, "artifact", artifact.isEmpty() ? "(none)" : artifact);
 
@@ -2432,7 +2432,7 @@ final class ExperimentsController {
         logsBody.addView(AsciiUi.hRule(ctx, AsciiUi.FG_ACCENT));
 
         // Colored git diff
-        TextView dh = AsciiUi.monoText(ctx, "git diff", AsciiUi.FG_GREEN, 12.5f, true);
+        TextView dh = AsciiUi.monoText(ctx, "git diff", AsciiUi.FG_TEAL, 12.5f, true);
         dh.setPadding(0, dp(8), 0, dp(5));
         logsBody.addView(dh);
 
@@ -2475,7 +2475,7 @@ final class ExperimentsController {
         }
 
         // run.log tail
-        TextView lh = AsciiUi.monoText(ctx, "run.log", AsciiUi.FG_GREEN, 12.5f, true);
+        TextView lh = AsciiUi.monoText(ctx, "run.log", AsciiUi.FG_TEAL, 12.5f, true);
         lh.setPadding(0, dp(12), 0, dp(5));
         logsBody.addView(lh);
 
@@ -2505,15 +2505,15 @@ final class ExperimentsController {
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        box.addView(AsciiUi.monoText(ctx, title, AsciiUi.FG_GREEN, 14f, true));
+        box.addView(AsciiUi.monoText(ctx, title, AsciiUi.FG_TEAL, 14f, true));
 
         EditText et = new EditText(ctx);
         et.setHint(hint);
         et.setHintTextColor(AsciiUi.FG_MUTED);
-        et.setTextColor(AsciiUi.FG_GREEN);
+        et.setTextColor(AsciiUi.FG_TEAL);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         et.setTypeface(Typeface.MONOSPACE);
         et.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
@@ -2539,7 +2539,7 @@ final class ExperimentsController {
         cancel.setOnClickListener(v -> dlg.dismiss());
         row.addView(cancel);
 
-        Button ok = AsciiUi.dialogButton(ctx, "Submit", AsciiUi.FG_GREEN, true);
+        Button ok = AsciiUi.dialogButton(ctx, "Submit", AsciiUi.FG_TEAL, true);
         ok.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ok.setOnClickListener(v -> {
             String val = et.getText().toString().trim();
@@ -2569,7 +2569,7 @@ final class ExperimentsController {
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView tv = AsciiUi.monoText(ctx, message, AsciiUi.FG_WHITE, 13.5f, false);
@@ -2587,7 +2587,7 @@ final class ExperimentsController {
         cancel.setOnClickListener(v -> dlg.dismiss());
         row.addView(cancel);
 
-        Button ok = AsciiUi.dialogButton(ctx, "Confirm", AsciiUi.FG_GREEN, true);
+        Button ok = AsciiUi.dialogButton(ctx, "Confirm", AsciiUi.FG_TEAL, true);
         ok.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ok.setOnClickListener(v -> {
             dlg.dismiss();

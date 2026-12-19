@@ -132,7 +132,7 @@ final class ProjectsController {
         for (int i = 0; i < TOP_KEYS.length; i++) {
             final int idx = i;
             TextView b = AsciiUi.statefulButton(
-                    ctx, TOP_LABELS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == 0,
+                    ctx, TOP_LABELS[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == 0,
                     12f, 10, 6, () -> selectTopTab(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -153,7 +153,7 @@ final class ProjectsController {
         treeToolbar.setPadding(dp(10), dp(6), dp(10), dp(6));
 
         TextView newProjBtn = AsciiUi.flatButton(
-                ctx, "+ project", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "+ project", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11f, 8, 4, () -> promptText("new project", "project folder name…",
                         name -> sendTreeOp(makeTreeObj("CreateFolder", "parent", "", "name", name), "projects_tree_mut")));
         LinearLayout.LayoutParams tbLp = new LinearLayout.LayoutParams(
@@ -163,7 +163,7 @@ final class ProjectsController {
         treeToolbar.addView(newProjBtn);
 
         TextView newPageBtn = AsciiUi.flatButton(
-                ctx, "+ page", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "+ page", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11f, 8, 4, () -> promptNewPage(""));
         newPageBtn.setLayoutParams(new LinearLayout.LayoutParams(tbLp));
         treeToolbar.addView(newPageBtn);
@@ -202,7 +202,7 @@ final class ProjectsController {
         detailHdr.setPadding(dp(10), dp(8), dp(10), dp(8));
 
         TextView backBtn = AsciiUi.flatButton(
-                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "←", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 14f, 10, 5, this::closeBoardDetail);
         LinearLayout.LayoutParams bLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -213,7 +213,7 @@ final class ProjectsController {
         LinearLayout titleCol = new LinearLayout(ctx);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        detailTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 14f, true);
+        detailTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_TEAL, 14f, true);
         detailTitle.setSingleLine(true);
         detailSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11.5f, false);
         detailSub.setSingleLine(true);
@@ -233,7 +233,7 @@ final class ProjectsController {
         for (int i = 0; i < SECTION_KEYS.length; i++) {
             final int idx = i;
             TextView b = AsciiUi.statefulButton(
-                    ctx, SECTION_KEYS[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == 0,
+                    ctx, SECTION_KEYS[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == 0,
                     11.5f, 10, 5, () -> selectSection(idx));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -280,7 +280,7 @@ final class ProjectsController {
         fileHdr.setPadding(dp(10), dp(8), dp(10), dp(8));
 
         TextView fileBackBtn = AsciiUi.flatButton(
-                ctx, "←", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "←", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 14f, 10, 5, this::onFileBackPressed);
         LinearLayout.LayoutParams fbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -291,7 +291,7 @@ final class ProjectsController {
         LinearLayout fTitleCol = new LinearLayout(ctx);
         fTitleCol.setOrientation(LinearLayout.VERTICAL);
         fTitleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        fileTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_GREEN, 13.5f, true);
+        fileTitle = AsciiUi.monoText(ctx, "", AsciiUi.FG_TEAL, 13.5f, true);
         fileTitle.setSingleLine(true);
         filePathSub = AsciiUi.monoText(ctx, "", AsciiUi.FG_ACCENT, 11f, false);
         filePathSub.setSingleLine(true);
@@ -300,7 +300,7 @@ final class ProjectsController {
         fileHdr.addView(fTitleCol);
 
         rawToggleBtn = AsciiUi.statefulButton(
-                ctx, "raw", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "raw", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11.5f, 9, 5, this::toggleFileRawMode);
         LinearLayout.LayoutParams rtLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -309,7 +309,7 @@ final class ProjectsController {
         fileHdr.addView(rawToggleBtn);
 
         editToggleBtn = AsciiUi.statefulButton(
-                ctx, "edit", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                ctx, "edit", AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true,
                 11.5f, 10, 5, this::toggleFileEditMode);
         LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -368,7 +368,7 @@ final class ProjectsController {
         edBar.addView(edCancel);
 
         TextView edSave = AsciiUi.flatButton(
-                ctx, "save", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                ctx, "save", AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true,
                 12.5f, 10, 8, this::saveEditedFile);
         edSave.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
         edBar.addView(edSave);
@@ -560,8 +560,8 @@ final class ProjectsController {
     private void toggleShowArchived() {
         showArchived = !showArchived;
         AsciiUi.styleFlatButton(ctx, archivedToggleBtn,
-                showArchived ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT,
-                showArchived ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT,
+                showArchived ? AsciiUi.FG_TEAL : AsciiUi.FG_ACCENT,
+                showArchived ? AsciiUi.FG_TEAL : AsciiUi.FG_ACCENT,
                 showArchived);
         requestTreeList();
     }
@@ -569,7 +569,7 @@ final class ProjectsController {
     private void selectTopTab(int idx) {
         activeTopIdx = idx;
         for (int i = 0; i < topBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
+            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == idx);
         }
         treeToolbar.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         if (idx == 0) {
@@ -587,7 +587,7 @@ final class ProjectsController {
             JSONArray arr = lastBoardsJson.optJSONArray(TOP_KEYS[i]);
             int n = arr != null ? arr.length() : 0;
             topBtns[i].setText(n > 0 ? TOP_LABELS[i] + " " + n : TOP_LABELS[i]);
-            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeTopIdx);
+            AsciiUi.styleFlatButton(ctx, topBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == activeTopIdx);
         }
     }
 
@@ -649,13 +649,13 @@ final class ProjectsController {
             if (isFolder) {
                 lbl.append(hasChildren ? (isOpen ? "▾ " : "▸ ") : "· ");
                 lbl.append(name).append("/");
-                fg = archived ? AsciiUi.FG_MUTED : ("project".equals(kind) ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE);
+                fg = archived ? AsciiUi.FG_MUTED : ("project".equals(kind) ? AsciiUi.FG_TEAL : AsciiUi.FG_WHITE);
                 bold = "project".equals(kind);
             } else if ("board".equals(kind)) {
                 if (!mark.isEmpty()) lbl.append(mark).append(" ");
                 else lbl.append("[ ] ");
                 lbl.append(boardName.isEmpty() ? name.replace(".board", "") : boardName);
-                fg = archived ? AsciiUi.FG_MUTED : ("[!]".equals(mark) ? AsciiUi.FG_GREEN : AsciiUi.FG_TEXT);
+                fg = archived ? AsciiUi.FG_MUTED : ("[!]".equals(mark) ? AsciiUi.FG_WARN : AsciiUi.FG_TEXT);
                 bold = "[!]".equals(mark);
             } else if (isExp) {
                 String expDisplay = expNameField.isEmpty() ? name.replace(".exp", "") : expNameField;
@@ -680,7 +680,7 @@ final class ProjectsController {
             if (isFolder) {
                 // Quick 'md' button right on folder row to open/edit its index.md
                 TextView mdBtn = AsciiUi.flatButton(
-                        ctx, "md", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        ctx, "md", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                         10.5f, 7, 3, () -> openFile(rel, name + "/index.md"));
                 row.addView(mdBtn);
 
@@ -728,19 +728,19 @@ final class ProjectsController {
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        box.addView(AsciiUi.monoText(ctx, rel, AsciiUi.FG_GREEN, 13f, true));
+        box.addView(AsciiUi.monoText(ctx, rel, AsciiUi.FG_TEAL, 13f, true));
 
         boolean isFolder = "project".equals(kind) || "folder".equals(kind);
         boolean isExp = "exp".equals(kind) || (!isFolder && name.endsWith(".exp"));
         if (isFolder) {
-            Button bIdx = AsciiUi.dialogButton(ctx, "Open / Edit index.md", AsciiUi.FG_GREEN, true);
+            Button bIdx = AsciiUi.dialogButton(ctx, "Open / Edit index.md", AsciiUi.FG_TEAL, true);
             bIdx.setOnClickListener(v -> { dlg.dismiss(); openFile(rel, name + "/index.md"); });
             box.addView(bIdx);
 
-            Button bSub = AsciiUi.dialogButton(ctx, "New Subfolder", AsciiUi.FG_GREEN, false);
+            Button bSub = AsciiUi.dialogButton(ctx, "New Subfolder", AsciiUi.FG_TEAL, false);
             bSub.setOnClickListener(v -> {
                 dlg.dismiss();
                 promptText("new folder in " + name, "folder name…",
@@ -751,7 +751,7 @@ final class ProjectsController {
             });
             box.addView(bSub);
 
-            Button bPg = AsciiUi.dialogButton(ctx, "New Markdown Page", AsciiUi.FG_GREEN, false);
+            Button bPg = AsciiUi.dialogButton(ctx, "New Markdown Page", AsciiUi.FG_TEAL, false);
             bPg.setOnClickListener(v -> {
                 dlg.dismiss();
                 openFolders.add(rel);
@@ -760,17 +760,17 @@ final class ProjectsController {
             box.addView(bPg);
         } else if ("board".equals(kind)) {
             final String targetBoard = boardName.isEmpty() ? name.replace(".board", "") : boardName;
-            Button bOpen = AsciiUi.dialogButton(ctx, "Open Board", AsciiUi.FG_GREEN, true);
+            Button bOpen = AsciiUi.dialogButton(ctx, "Open Board", AsciiUi.FG_TEAL, true);
             bOpen.setOnClickListener(v -> { dlg.dismiss(); openBoardDetail(targetBoard, boardStage); });
             box.addView(bOpen);
         } else if (isExp) {
             final String targetExp = expNameField.isEmpty() ? name.replace(".exp", "") : expNameField;
-            Button bOpen = AsciiUi.dialogButton(ctx, "Open Experiment", AsciiUi.FG_GREEN, true);
+            Button bOpen = AsciiUi.dialogButton(ctx, "Open Experiment", AsciiUi.FG_TEAL, true);
             bOpen.setOnClickListener(v -> { dlg.dismiss(); host.openExperiment(targetExp); });
             box.addView(bOpen);
         }
 
-        Button bRen = AsciiUi.dialogButton(ctx, "Rename", AsciiUi.FG_GREEN, false);
+        Button bRen = AsciiUi.dialogButton(ctx, "Rename", AsciiUi.FG_TEAL, false);
         bRen.setOnClickListener(v -> {
             dlg.dismiss();
             promptText("rename " + name, "new name…",
@@ -876,7 +876,7 @@ final class ProjectsController {
 
             TextView nameTv = AsciiUi.monoText(
                     ctx, waiting ? "[!] " + name : name,
-                    waiting ? AsciiUi.FG_GREEN : AsciiUi.FG_WHITE, 14f, true);
+                    waiting ? AsciiUi.FG_WARN : AsciiUi.FG_WHITE, 14f, true);
             nameTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             topLine.addView(nameTv);
 
@@ -916,7 +916,7 @@ final class ProjectsController {
         filePathSub.setText(rel);
         fileRenderHost.removeAllViews();
         fileRenderHost.addView(AsciiUi.monoText(ctx, "reading " + displayName + "…", AsciiUi.FG_MUTED, 13f, false));
-        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false);
+        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false);
         setUiMode(MODE_FILE_VIEW);
         requestReadFile(rel);
     }
@@ -936,7 +936,7 @@ final class ProjectsController {
         if (fileEditing) return;
         fileRawMode = !fileRawMode;
         rawToggleBtn.setText(fileRawMode ? "md" : "raw");
-        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, fileRawMode);
+        AsciiUi.styleFlatButton(ctx, rawToggleBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, fileRawMode);
         renderFileBody();
     }
 
@@ -951,7 +951,7 @@ final class ProjectsController {
         fileEditorHost.setVisibility(editing ? View.VISIBLE : View.GONE);
         rawToggleBtn.setVisibility(!editing && openFileIsMarkdown ? View.VISIBLE : View.GONE);
         editToggleBtn.setText(editing ? "view" : "edit");
-        AsciiUi.styleFlatButton(ctx, editToggleBtn, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, !editing);
+        AsciiUi.styleFlatButton(ctx, editToggleBtn, AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, !editing);
         if (editing) {
             fileEditorInput.setText(openFileContent);
             fileEditorInput.setSelection(openFileContent.length());
@@ -1009,7 +1009,7 @@ final class ProjectsController {
         else if ("verification".equals(stage)) activeSectionIdx = 3; // verify
         else activeSectionIdx = 0; // reports
         for (int i = 0; i < sectionBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == activeSectionIdx);
+            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == activeSectionIdx);
         }
 
         setUiMode(MODE_BOARD_DETAIL);
@@ -1027,7 +1027,7 @@ final class ProjectsController {
     private void selectSection(int idx) {
         activeSectionIdx = idx;
         for (int i = 0; i < sectionBtns.length; i++) {
-            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, i == idx);
+            AsciiUi.styleFlatButton(ctx, sectionBtns[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, i == idx);
         }
         renderBoardSectionBody();
     }
@@ -1090,7 +1090,7 @@ final class ProjectsController {
 
             TextView hdr = AsciiUi.monoText(
                     ctx, "round " + round + (at.isEmpty() ? "" : " · " + at),
-                    AsciiUi.FG_GREEN, 12.5f, true);
+                    AsciiUi.FG_TEAL, 12.5f, true);
             hdr.setPadding(0, i == 0 ? 0 : dp(12), 0, dp(6));
             detailBody.addView(hdr);
 
@@ -1141,7 +1141,7 @@ final class ProjectsController {
                 row.setPadding(0, dp(4), 0, dp(4));
 
                 TextView tv = AsciiUi.monoText(
-                        ctx, (seen ? "· " : "* ") + text, seen ? AsciiUi.FG_TEXT : AsciiUi.FG_GREEN, 12.5f, false);
+                        ctx, (seen ? "· " : "* ") + text, seen ? AsciiUi.FG_TEXT : AsciiUi.FG_WARN, 12.5f, false);
                 tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 tv.setTextIsSelectable(true);
                 row.addView(tv);
@@ -1157,11 +1157,11 @@ final class ProjectsController {
         leadHdrRow.setOrientation(LinearLayout.HORIZONTAL);
         leadHdrRow.setGravity(Gravity.CENTER_VERTICAL);
         leadHdrRow.setPadding(0, dp(14), 0, dp(4));
-        TextView lh = AsciiUi.monoText(ctx, "leads", AsciiUi.FG_GREEN, 13f, true);
+        TextView lh = AsciiUi.monoText(ctx, "leads", AsciiUi.FG_TEAL, 13f, true);
         lh.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         leadHdrRow.addView(lh);
         leadHdrRow.addView(AsciiUi.flatButton(
-                ctx, "+ lead", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                ctx, "+ lead", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11.5f, 8, 4, () -> promptText("add lead", "direction to explore…", text -> sendAddLead(boardName, text))));
         detailBody.addView(leadHdrRow);
 
@@ -1327,21 +1327,21 @@ final class ProjectsController {
 
         if ("review".equals(stage)) {
             if (proposedExhausted) {
-                addActionBtn("close exhausted", AsciiUi.FG_GREEN, true, () ->
+                addActionBtn("close exhausted", AsciiUi.FG_TEAL, true, () ->
                         confirmAction("Close '" + boardName + "' as exhausted?",
                                 () -> sendProjectMove(boardName, "Exhaust")));
-                addActionBtn("reopen", AsciiUi.FG_GREEN, false, () ->
+                addActionBtn("reopen", AsciiUi.FG_TEAL, false, () ->
                         promptText("reopen " + boardName, "why reopen…",
                                 why -> sendProjectMove(boardName, makeMove("Reopen", "why", why))));
             } else {
                 addActionBtn("verify", AsciiUi.FG_GREEN, true, () ->
                         confirmAction("Send '" + boardName + "' to verification?",
                                 () -> sendProjectMove(boardName, "Verify")));
-                addActionBtn("send back", AsciiUi.FG_GREEN, false, () ->
+                addActionBtn("send back", AsciiUi.FG_TEAL, false, () ->
                         promptText("send back " + boardName, "why send back to s0ma…",
                                 why -> sendProjectMove(boardName, makeMove("Back", "why", why))));
             }
-            addActionBtn("+ note", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("+ note", AsciiUi.FG_TEAL, false, () ->
                     promptText("add review note", "note for s0ma…",
                             text -> sendProjectMove(boardName, makeMove("Note", "text", text))));
             addActionBtn("discard", AsciiUi.FG_RED, false, () ->
@@ -1353,34 +1353,34 @@ final class ProjectsController {
                         confirmAction("Accept verified board '" + boardName + "'?",
                                 () -> sendProjectMove(boardName, "Accept")));
             }
-            addActionBtn("to review", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("to review", AsciiUi.FG_TEAL, false, () ->
                     promptText("back to review", "reason…",
                             why -> sendProjectMove(boardName, makeMove("Review", "why", why))));
-            addActionBtn("send back", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("send back", AsciiUi.FG_TEAL, false, () ->
                     promptText("send back " + boardName, "why send back to s0ma…",
                             why -> sendProjectMove(boardName, makeMove("Back", "why", why))));
-            addActionBtn("+ note", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("+ note", AsciiUi.FG_TEAL, false, () ->
                     promptText("add review note", "note…",
                             text -> sendProjectMove(boardName, makeMove("Note", "text", text))));
         } else if ("deliverable".equals(stage)) {
-            addActionBtn("re-verify", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("re-verify", AsciiUi.FG_TEAL, false, () ->
                     confirmAction("Send '" + boardName + "' to verification again?",
                             () -> sendProjectMove(boardName, "Verify")));
-            addActionBtn("to review", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("to review", AsciiUi.FG_TEAL, false, () ->
                     promptText("back to review", "reason…",
                             why -> sendProjectMove(boardName, makeMove("Review", "why", why))));
-            addActionBtn("send back", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("send back", AsciiUi.FG_TEAL, false, () ->
                     promptText("send back " + boardName, "why reopen for s0ma…",
                             why -> sendProjectMove(boardName, makeMove("Back", "why", why))));
         } else if ("discarded".equals(stage) || "exhausted".equals(status) || "abandoned".equals(status)) {
-            addActionBtn("bring back", AsciiUi.FG_GREEN, true, () ->
+            addActionBtn("bring back", AsciiUi.FG_TEAL, true, () ->
                     confirmAction("Bring '" + boardName + "' back to open?",
                             () -> sendProjectMove(boardName, "BringBack")));
         } else {
-            addActionBtn("+ hint", AsciiUi.FG_GREEN, true, () ->
+            addActionBtn("+ hint", AsciiUi.FG_TEAL, true, () ->
                     promptText("add hint on " + boardName, "operator hint…",
                             text -> sendHint(boardName, text)));
-            addActionBtn("+ note", AsciiUi.FG_GREEN, false, () ->
+            addActionBtn("+ note", AsciiUi.FG_TEAL, false, () ->
                     promptText("add note", "note…",
                             text -> sendProjectMove(boardName, makeMove("Note", "text", text))));
             addActionBtn("discard", AsciiUi.FG_RED, false, () ->
@@ -1474,15 +1474,15 @@ final class ProjectsController {
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        box.addView(AsciiUi.monoText(ctx, title, AsciiUi.FG_GREEN, 14f, true));
+        box.addView(AsciiUi.monoText(ctx, title, AsciiUi.FG_TEAL, 14f, true));
 
         EditText et = new EditText(ctx);
         et.setHint(hint);
         et.setHintTextColor(AsciiUi.FG_MUTED);
-        et.setTextColor(AsciiUi.FG_GREEN);
+        et.setTextColor(AsciiUi.FG_TEAL);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         et.setTypeface(Typeface.MONOSPACE);
         et.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
@@ -1508,7 +1508,7 @@ final class ProjectsController {
         cancel.setOnClickListener(v -> dlg.dismiss());
         row.addView(cancel);
 
-        Button ok = AsciiUi.dialogButton(ctx, "Submit", AsciiUi.FG_GREEN, true);
+        Button ok = AsciiUi.dialogButton(ctx, "Submit", AsciiUi.FG_TEAL, true);
         ok.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ok.setOnClickListener(v -> {
             String val = et.getText().toString().trim();
@@ -1538,7 +1538,7 @@ final class ProjectsController {
 
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(ctx, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
         TextView tv = AsciiUi.monoText(ctx, message, AsciiUi.FG_WHITE, 13.5f, false);
@@ -1556,7 +1556,7 @@ final class ProjectsController {
         cancel.setOnClickListener(v -> dlg.dismiss());
         row.addView(cancel);
 
-        Button ok = AsciiUi.dialogButton(ctx, "Confirm", AsciiUi.FG_GREEN, true);
+        Button ok = AsciiUi.dialogButton(ctx, "Confirm", AsciiUi.FG_TEAL, true);
         ok.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ok.setOnClickListener(v -> {
             dlg.dismiss();
@@ -1592,7 +1592,7 @@ final class ProjectsController {
     }
 
     private TextView sectionSubhead(String title) {
-        TextView tv = AsciiUi.monoText(ctx, title, AsciiUi.FG_GREEN, 13f, true);
+        TextView tv = AsciiUi.monoText(ctx, title, AsciiUi.FG_TEAL, 13f, true);
         tv.setPadding(0, dp(14), 0, dp(4));
         return tv;
     }

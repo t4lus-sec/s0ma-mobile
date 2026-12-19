@@ -19,24 +19,29 @@ import android.widget.TextView;
 import java.util.regex.Pattern;
 
 /**
- * Pure flat monochrome phosphor terminal design system:
- * - Single flat #0C0C0C canvas everywhere (zero cards, zero depth, zero orange).
- * - #00FF00 phosphor green, #008F11 accent hairlines, #D4E6D4 readable body,
- *   #5FAFFF operator prompt, and #FF4444 strictly for errors/deny/stop.
- * - Flat 1dp outline buttons that hard-invert (#00FF00 fill / #0C0C0C text).
+ * Exact s0ma TUI design system (Ubuntu Ptyxis "Breath" Dark + src/style.rs + src/terminal.rs):
+ * - Single flat #080D14 Breath navy-charcoal canvas everywhere (#101720 inset).
+ * - #1ABC9C Breath cyan-teal primary chrome (tabs, cursor, headings, buttons, code),
+ *   #16A085 deep teal hairlines/borders, #40E0D0 bright teal WARN/attention,
+ *   #33FF33 CRT phosphor green (s0ma>, markdown #, [*], [+]), #5FAFFF operator you>,
+ *   #3DAEE9 links, #DCE6EC readable body, #7F8C8D muted, and #EE5454 errors/deny/stop.
+ * - Flat 1dp outline buttons that hard-invert.
  */
 final class AsciiUi {
 
-    static final int BG_TERM = Color.parseColor("#0C0C0C");
-    static final int BG_INSET = Color.parseColor("#141414");
+    static final int BG_TERM   = Color.parseColor("#080D14");
+    static final int BG_INSET  = Color.parseColor("#101720");
 
-    static final int FG_GREEN = Color.parseColor("#00FF00");
-    static final int FG_ACCENT = Color.parseColor("#008F11");
-    static final int FG_TEXT = Color.parseColor("#D4E6D4");
-    static final int FG_WHITE = Color.parseColor("#FFFFFF");
-    static final int FG_MUTED = Color.parseColor("#6A856A");
-    static final int FG_BLUE = Color.parseColor("#5FAFFF");
-    static final int FG_RED = Color.parseColor("#FF4444");
+    static final int FG_TEAL   = Color.parseColor("#1ABC9C");
+    static final int FG_ACCENT = Color.parseColor("#16A085");
+    static final int FG_WARN   = Color.parseColor("#40E0D0");
+    static final int FG_GREEN  = Color.parseColor("#33FF33");
+    static final int FG_TEXT   = Color.parseColor("#DCE6EC");
+    static final int FG_WHITE  = Color.parseColor("#FFFFFF");
+    static final int FG_MUTED  = Color.parseColor("#7F8C8D");
+    static final int FG_BLUE   = Color.parseColor("#5FAFFF");
+    static final int FG_LINK   = Color.parseColor("#3DAEE9");
+    static final int FG_RED    = Color.parseColor("#EE5454");
 
     private static final Pattern ANSI_CSI = Pattern.compile("\\u001B\\[[0-9;?]*[ -/]*[@-~]");
     private static final Pattern ANSI_OSC = Pattern.compile("\\u001B\\][^\\u0007\\u001B]*(?:\\u0007|\\u001B\\\\)");
@@ -212,7 +217,7 @@ final class AsciiUi {
             case "[-]":
                 return FG_RED;
             case "[!]":
-                return FG_BLUE;
+                return FG_WARN;
             case "[?]":
             case "[~]":
             case "[ ]":
@@ -258,7 +263,7 @@ final class AsciiUi {
         String mLabel = (down || !vmAccess) ? "[-] MACH" : (vAct ? "[*] MACH" : "[ ] MACH");
 
         int bezelCol = down ? FG_RED : FG_ACCENT;
-        int jewelCol = down ? FG_RED : FG_GREEN;
+        int jewelCol = down ? FG_RED : FG_WARN;
 
         // Row 0: Top Bezel (37 cols exact)
         appendSpan(s, "╔═[", bezelCol, false);

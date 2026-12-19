@@ -420,7 +420,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         bar.addView(workersChip);
 
         TextView reconnectBtn = AsciiUi.flatButton(
-                this, "↻", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 14f, 10, 5, this::connectNow);
+                this, "↻", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false, 14f, 10, 5, this::connectNow);
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rLp.rightMargin = dp(6);
@@ -428,7 +428,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         bar.addView(reconnectBtn);
 
         TextView settingsBtn = AsciiUi.flatButton(
-                this, "cfg", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 12f, 10, 6, this::showSettingsDialog);
+                this, "cfg", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false, 12f, 10, 6, this::showSettingsDialog);
         bar.addView(settingsBtn);
 
         return bar;
@@ -444,7 +444,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         for (int i = 0; i < TAB_COUNT; i++) {
             final int idx = i;
             TextView btn = AsciiUi.statefulButton(
-                    this, labels[i], AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                    this, labels[i], AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                     11.5f, 3, 9, () -> switchTab(idx));
             btn.setSingleLine(true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -462,8 +462,9 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (btn == null) return;
         btn.setText(expLiveActive ? "Exp [*]" : "Exp");
         boolean sel = (activeTab == TAB_EXPERIMENTS);
-        int border = expLiveActive ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT;
-        AsciiUi.styleFlatButton(this, btn, AsciiUi.FG_GREEN, border, sel);
+        int fg = expLiveActive && !sel ? AsciiUi.FG_WARN : AsciiUi.FG_TEAL;
+        int border = expLiveActive ? AsciiUi.FG_WARN : AsciiUi.FG_ACCENT;
+        AsciiUi.styleFlatButton(this, btn, fg, border, sel);
     }
 
     private void switchTab(int tab) {
@@ -476,8 +477,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         for (int i = 0; i < TAB_COUNT; i++) {
             boolean sel = (i == tab);
-            int border = (i == TAB_EXPERIMENTS && expLiveActive) ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT;
-            AsciiUi.styleFlatButton(this, tabButtons[i], AsciiUi.FG_GREEN, border, sel);
+            boolean liveBadge = (i == TAB_EXPERIMENTS && expLiveActive);
+            int fg = (liveBadge && !sel) ? AsciiUi.FG_WARN : AsciiUi.FG_TEAL;
+            int border = liveBadge ? AsciiUi.FG_WARN : AsciiUi.FG_ACCENT;
+            AsciiUi.styleFlatButton(this, tabButtons[i], fg, border, sel);
         }
 
         mainHandler.removeCallbacks(overviewPollTick);
@@ -517,7 +520,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         legacyBanner = AsciiUi.monoText(
                 this,
                 "! daemon pre-2.2 · restart s0ma for native Stream/Overview · tap for Term",
-                AsciiUi.FG_GREEN, 11.5f, true);
+                AsciiUi.FG_WARN, 11.5f, true);
         legacyBanner.setBackgroundColor(AsciiUi.BG_TERM);
         legacyBanner.setPadding(dp(12), dp(8), dp(12), dp(8));
         legacyBanner.setVisibility(View.GONE);
@@ -551,7 +554,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         activityStrip.setPadding(dp(12), dp(5), dp(12), dp(5));
         activityStrip.setVisibility(View.GONE);
 
-        activityLabel = AsciiUi.monoText(this, "⠋ working…", AsciiUi.FG_GREEN, 12.5f, false);
+        activityLabel = AsciiUi.monoText(this, "⠋ working…", AsciiUi.FG_TEAL, 12.5f, false);
         activityLabel.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
         activityStrip.addView(activityLabel);
@@ -566,7 +569,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         composer.setBackgroundColor(AsciiUi.BG_TERM);
         composer.setPadding(dp(10), dp(7), dp(10), dp(7));
 
-        TextView prompt = AsciiUi.monoText(this, ">", AsciiUi.FG_GREEN, 16f, true);
+        TextView prompt = AsciiUi.monoText(this, ">", AsciiUi.FG_TEAL, 16f, true);
         prompt.setPadding(dp(2), 0, dp(8), dp(9));
         composer.addView(prompt);
 
@@ -589,7 +592,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         composer.addView(composerInput);
 
         sendBtn = AsciiUi.statefulButton(
-                this, "↑", AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true,
+                this, "↑", AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true,
                 16f, 14, 7, () -> submitComposer(false));
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -660,7 +663,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_WHITE, AsciiUi.FG_WHITE, true);
             AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_RED, AsciiUi.FG_RED, false);
         } else {
-            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_GREEN, AsciiUi.FG_GREEN, true);
+            AsciiUi.styleFlatButton(this, sendBtn, AsciiUi.FG_TEAL, AsciiUi.FG_TEAL, true);
             AsciiUi.styleFlatButton(this, stopBtn, AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false);
         }
     }
@@ -1262,13 +1265,13 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setBackground(AsciiUi.outline(this, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        outer.setBackground(AsciiUi.outline(this, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         outer.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = AsciiUi.monoText(this, "subagent workers", AsciiUi.FG_GREEN, 14f, true);
+        TextView title = AsciiUi.monoText(this, "subagent workers", AsciiUi.FG_TEAL, 14f, true);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hdr.addView(title);
         hdr.addView(AsciiUi.flatButton(this, "close", AsciiUi.FG_ACCENT, AsciiUi.FG_ACCENT, false,
@@ -1336,7 +1339,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     ? (w.paused.isEmpty() ? "[*]" : "[!]")
                     : ("completed".equalsIgnoreCase(w.finishedStatus) ? "[+]" : "[-]");
             int mCol = w.running
-                    ? (w.paused.isEmpty() ? AsciiUi.FG_GREEN : AsciiUi.FG_BLUE)
+                    ? (w.paused.isEmpty() ? AsciiUi.FG_GREEN : AsciiUi.FG_WARN)
                     : ("completed".equalsIgnoreCase(w.finishedStatus) ? AsciiUi.FG_ACCENT : AsciiUi.FG_RED);
             String stateWord = w.running
                     ? (w.paused.isEmpty() ? "running" : w.paused)
@@ -1367,7 +1370,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
             if (w.running) {
                 TextView steerBtn = AsciiUi.flatButton(
-                        this, "steer", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        this, "steer", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                         11.5f, 10, 5, () -> promptOverviewField(
                                 "steer w" + w.slot, "direction for worker…", "",
                                 text -> { if (!text.isEmpty()) sendWorkerSteer(w.runId, text, false); }));
@@ -1378,7 +1381,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 btnRow.addView(steerBtn);
 
                 TextView wrapBtn = AsciiUi.flatButton(
-                        this, "wrap up", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        this, "wrap up", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                         11.5f, 10, 5, () -> sendWorkerSteer(w.runId, "Wrap up now and report your findings.", true));
                 LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1473,7 +1476,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         String hdrText = "[!] approve #" + reqId + " · " + who
                 + (more > 0 ? " (+" + more + " more)" : "");
-        box.addView(AsciiUi.monoText(this, hdrText, AsciiUi.FG_GREEN, 12.5f, true));
+        box.addView(AsciiUi.monoText(this, hdrText, AsciiUi.FG_WARN, 12.5f, true));
 
         String summary = !head.isEmpty() ? head : what;
         if (!summary.isEmpty()) {
@@ -1497,7 +1500,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         if (!detail.trim().isEmpty() && !detail.trim().equals(summary.trim())) {
             String shown = detail.trim();
             if (shown.length() > 420) shown = shown.substring(0, 420) + "\n…";
-            TextView cmdTv = AsciiUi.monoText(this, shown, AsciiUi.FG_GREEN, 12f, false);
+            TextView cmdTv = AsciiUi.monoText(this, shown, AsciiUi.FG_TEAL, 12f, false);
             cmdTv.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));
             cmdTv.setPadding(dp(8), dp(6), dp(8), dp(6));
             cmdTv.setMaxLines(7);
@@ -1532,7 +1535,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         box.addView(btnRow);
         approvalBannerHost.addView(box);
-        approvalBannerHost.addView(AsciiUi.hRule(this, AsciiUi.FG_GREEN));
+        approvalBannerHost.addView(AsciiUi.hRule(this, AsciiUi.FG_WARN));
         approvalBannerHost.setVisibility(View.VISIBLE);
     }
 
@@ -1578,7 +1581,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         col.addView(patchbayAsciiView);
 
         // Reply banner
-        ovReplyBanner = AsciiUi.monoText(this, "", AsciiUi.FG_GREEN, 12f, false);
+        ovReplyBanner = AsciiUi.monoText(this, "", AsciiUi.FG_TEAL, 12f, false);
         ovReplyBanner.setPadding(dp(2), 0, dp(2), dp(10));
         ovReplyBanner.setVisibility(View.GONE);
         col.addView(ovReplyBanner);
@@ -1611,8 +1614,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         ovGoalActionsRow.setOrientation(LinearLayout.HORIZONTAL);
         ovGoalActionsRow.setPadding(dp(4), dp(2), 0, dp(8));
         ovGoalActionsRow.setVisibility(View.GONE);
-        TextView gPause = AsciiUi.flatButton(this, "pause", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 11.5f, 10, 5, () -> sendOverviewCommand("/goal pause"));
-        TextView gResume = AsciiUi.flatButton(this, "resume", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false, 11.5f, 10, 5, () -> sendOverviewCommand("/goal resume"));
+        TextView gPause = AsciiUi.flatButton(this, "pause", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false, 11.5f, 10, 5, () -> sendOverviewCommand("/goal pause"));
+        TextView gResume = AsciiUi.flatButton(this, "resume", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false, 11.5f, 10, 5, () -> sendOverviewCommand("/goal resume"));
         TextView gClear = AsciiUi.flatButton(this, "clear", AsciiUi.FG_RED, AsciiUi.FG_RED, false, 11.5f, 10, 5, () -> sendOverviewCommand("/goal clear"));
         LinearLayout.LayoutParams gLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gLp.rightMargin = dp(6);
@@ -1626,7 +1629,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         addOvInfoRow(col, "jobs",     "jobs");
         addOvInfoRow(col, "mor",      "mor (rag)");
         ovMorIngestBtn = AsciiUi.flatButton(
-                this, "ingest all", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                this, "ingest all", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 11.5f, 10, 5, () -> sendOverviewCommand("/mor ingest --all"));
         LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1678,7 +1681,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     }
 
     private TextView makeOverviewHeading(String title) {
-        TextView tv = AsciiUi.monoText(this, title, AsciiUi.FG_GREEN, 13f, true);
+        TextView tv = AsciiUi.monoText(this, title, AsciiUi.FG_TEAL, 13f, true);
         tv.setPadding(dp(2), dp(6), 0, dp(6));
         return tv;
     }
@@ -1735,10 +1738,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(AsciiUi.outline(this, AsciiUi.BG_TERM, AsciiUi.FG_GREEN));
+        box.setBackground(AsciiUi.outline(this, AsciiUi.BG_TERM, AsciiUi.FG_TEAL));
         box.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        box.addView(AsciiUi.monoText(this, title, AsciiUi.FG_GREEN, 14f, true));
+        box.addView(AsciiUi.monoText(this, title, AsciiUi.FG_TEAL, 14f, true));
         EditText et = makeSettingsEdit(hint, current == null ? "" : current, false);
         box.addView(et);
 
@@ -1753,7 +1756,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         cancel.setOnClickListener(v -> dlg.dismiss());
         row.addView(cancel);
 
-        Button ok = AsciiUi.dialogButton(this, "Apply", AsciiUi.FG_GREEN, true);
+        Button ok = AsciiUi.dialogButton(this, "Apply", AsciiUi.FG_TEAL, true);
         ok.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ok.setOnClickListener(v -> {
             String val = et.getText().toString().trim();
@@ -1958,7 +1961,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 String text = AsciiUi.stripAnsi(rep.optString("text", "")).trim();
                 if (!text.isEmpty()) {
                     ovReplyBanner.setText((prob ? "! " : "ok: ") + text);
-                    ovReplyBanner.setTextColor(prob ? AsciiUi.FG_RED : AsciiUi.FG_GREEN);
+                    ovReplyBanner.setTextColor(prob ? AsciiUi.FG_RED : AsciiUi.FG_TEAL);
                     ovReplyBanner.setVisibility(View.VISIBLE);
                 }
             }
@@ -1980,16 +1983,16 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 ovLooping, ovApproval, ovVoiceOn, ovMcpOk, ovMcpTotal, ovReasoning));
 
         // settings rows
-        setOvBtn("reasoning", ovReasoning.replace("forced ", "").toLowerCase(), AsciiUi.FG_GREEN, false);
-        setOvBtn("subagents", ovWorkerReasoning.toLowerCase(), AsciiUi.FG_GREEN, false);
+        setOvBtn("reasoning", ovReasoning.replace("forced ", "").toLowerCase(), AsciiUi.FG_TEAL, false);
+        setOvBtn("subagents", ovWorkerReasoning.toLowerCase(), AsciiUi.FG_TEAL, false);
         setOvBtn("loop", ovLooping ? "on" : "off", ovLooping ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovLooping);
         setOvBtn("approval", ovApproval ? "on" : "off", ovApproval ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovApproval);
-        setOvBtn("voice", ovVoiceOn ? "on" : "off", ovVoiceOn ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovVoiceOn);
+        setOvBtn("voice", ovVoiceOn ? "on" : "off", ovVoiceOn ? AsciiUi.FG_TEAL : AsciiUi.FG_ACCENT, ovVoiceOn);
         setOvBtn("vm", ovVmAccess ? "on" : "off", ovVmAccess ? AsciiUi.FG_GREEN : AsciiUi.FG_RED, ovVmAccess);
 
         String brLbl = "read".equalsIgnoreCase(ovBrowserAccess) ? "read-only" : ovBrowserAccess.toLowerCase();
         boolean brOn = !"off".equalsIgnoreCase(ovBrowserAccess);
-        setOvBtn("browser", brLbl, brOn ? AsciiUi.FG_GREEN : AsciiUi.FG_RED, false);
+        setOvBtn("browser", brLbl, brOn ? AsciiUi.FG_TEAL : AsciiUi.FG_RED, false);
 
         String machLbl;
         if ("host".equalsIgnoreCase(ovMachineTarget)) {
@@ -1999,10 +2002,10 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         } else {
             machLbl = "s0ma machine";
         }
-        setOvBtn("machine", machLbl, AsciiUi.FG_GREEN, false);
+        setOvBtn("machine", machLbl, AsciiUi.FG_TEAL, false);
 
-        setOvBtn("sleep", ovSleepAt.isEmpty() ? "off" : ovSleepAt, ovSleepAt.isEmpty() ? AsciiUi.FG_ACCENT : AsciiUi.FG_GREEN, false);
-        setOvBtn("tz", ovTzZone.isEmpty() ? "host only" : clipShort(ovTzZone, 16), ovTzZone.isEmpty() ? AsciiUi.FG_ACCENT : AsciiUi.FG_GREEN, false);
+        setOvBtn("sleep", ovSleepAt.isEmpty() ? "off" : ovSleepAt, ovSleepAt.isEmpty() ? AsciiUi.FG_ACCENT : AsciiUi.FG_TEAL, false);
+        setOvBtn("tz", ovTzZone.isEmpty() ? "host only" : clipShort(ovTzZone, 16), ovTzZone.isEmpty() ? AsciiUi.FG_ACCENT : AsciiUi.FG_TEAL, false);
 
         if (snap == null) return;
 
@@ -2054,17 +2057,17 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         // model rows
         JSONObject model = snap.optJSONObject("model");
         String srvShort = ovModelServer.replaceFirst("^https?://", "");
-        setOvBtn("model_server", srvShort.isEmpty() ? "not set" : clipShort(srvShort, 18), AsciiUi.FG_GREEN, false);
-        setOvBtn("model_name", ovModelName.isEmpty() ? "not set" : clipShort(ovModelName, 18), AsciiUi.FG_GREEN, false);
+        setOvBtn("model_server", srvShort.isEmpty() ? "not set" : clipShort(srvShort, 18), AsciiUi.FG_TEAL, false);
+        setOvBtn("model_name", ovModelName.isEmpty() ? "not set" : clipShort(ovModelName, 18), AsciiUi.FG_TEAL, false);
         String keyStr = (model != null && !model.isNull("key")) ? model.optString("key", "") : "";
         setOvVal("model_key", keyStr.isEmpty() ? "not set" : keyStr, keyStr.isEmpty() ? AsciiUi.FG_MUTED : AsciiUi.FG_TEXT);
-        setOvBtn("model_type", ovModelHosted ? "hosted API" : "local engine", AsciiUi.FG_GREEN, false);
+        setOvBtn("model_type", ovModelHosted ? "hosted API" : "local engine", AsciiUi.FG_TEAL, false);
         String winLabel = "from API";
         if (!ovModelWindow.isEmpty() && !"0".equals(ovModelWindow)) {
             try { winLabel = AsciiUi.shortTokens(Long.parseLong(ovModelWindow)); } catch (Exception ignored) {}
         }
-        setOvBtn("model_window", winLabel, AsciiUi.FG_GREEN, false);
-        setOvBtn("embeddings", ovEmbeddings ? "on" : "off", ovEmbeddings ? AsciiUi.FG_GREEN : AsciiUi.FG_ACCENT, ovEmbeddings);
+        setOvBtn("model_window", winLabel, AsciiUi.FG_TEAL, false);
+        setOvBtn("embeddings", ovEmbeddings ? "on" : "off", ovEmbeddings ? AsciiUi.FG_TEAL : AsciiUi.FG_ACCENT, ovEmbeddings);
 
         // mcp rows
         ovMcpHost.removeAllViews();
@@ -2097,7 +2100,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                 row.addView(infoCol);
 
                 TextView relBtn = AsciiUi.flatButton(
-                        this, "reload", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                        this, "reload", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                         11.5f, 10, 6, () -> sendOverviewCommand("/mcp reload " + name));
                 row.addView(relBtn);
                 ovMcpHost.addView(row);
@@ -2182,7 +2185,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private TextView makeKeyBtn(String label, Runnable action) {
         TextView tv = AsciiUi.flatButton(
-                this, label, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                this, label, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 12f, 9, 7, () -> {
                     action.run();
                     focusTerminal();
@@ -2196,7 +2199,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private TextView makeStatefulKeyBtn(String label, Runnable action) {
         TextView tv = AsciiUi.statefulButton(
-                this, label, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+                this, label, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 12f, 9, 7, () -> {
                     action.run();
                     focusTerminal();
@@ -2228,8 +2231,8 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
 
     private void syncModButtons() {
         mainHandler.post(() -> {
-            AsciiUi.styleFlatButton(this, ctrlBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, stickyCtrl);
-            AsciiUi.styleFlatButton(this, altBtn, AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, stickyAlt);
+            AsciiUi.styleFlatButton(this, ctrlBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, stickyCtrl);
+            AsciiUi.styleFlatButton(this, altBtn, AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, stickyAlt);
             if (webView != null) {
                 webView.evaluateJavascript("window.s0maSetMods(" + stickyCtrl + "," + stickyAlt + ")", null);
             }
@@ -2521,7 +2524,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     legacyServerMode = false;
                     legacyBanner.setVisibility(View.GONE);
                     headerPath.setText("/s0ma/" + slug);
-                    headerPath.setTextColor(AsciiUi.FG_GREEN);
+                    headerPath.setTextColor(AsciiUi.FG_WARN);
                     if (activeTab == TAB_TERM) {
                         ensureTermStreamOpen();
                     } else if (activeTab == TAB_EXPERIMENTS && experimentsCtrl != null) {
@@ -2545,7 +2548,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
                     termOpened = true;
                     legacyBanner.setVisibility(View.VISIBLE);
                     headerPath.setText("/s0ma/" + slug + "/pty");
-                    headerPath.setTextColor(AsciiUi.FG_GREEN);
+                    headerPath.setTextColor(AsciiUi.FG_WARN);
                     switchTab(TAB_TERM);
                     break;
                 case "connecting":
@@ -2660,7 +2663,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
             return insets;
         });
 
-        box.addView(AsciiUi.monoText(this, "/s0ma/config", AsciiUi.FG_GREEN, 18f, true));
+        box.addView(AsciiUi.monoText(this, "/s0ma/config", AsciiUi.FG_WARN, 18f, true));
         TextView sub = AsciiUi.monoText(this, "quic mTLS + embedded boringtun wireguard", AsciiUi.FG_ACCENT, 11.5f, false);
         sub.setPadding(0, dp(2), 0, dp(12));
         box.addView(sub);
@@ -2673,7 +2676,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         fpView.setPadding(0, dp(2), 0, dp(6));
         box.addView(fpView);
 
-        Button copyBoot = AsciiUi.dialogButton(this, "Copy Bootstrap Command", AsciiUi.FG_GREEN, false);
+        Button copyBoot = AsciiUi.dialogButton(this, "Copy Bootstrap Command", AsciiUi.FG_TEAL, false);
         copyBoot.setOnClickListener(v -> {
             String dev = (Build.MODEL != null && !Build.MODEL.trim().isEmpty())
                     ? Build.MODEL.trim().replaceAll("[^A-Za-z0-9._-]", "-")
@@ -2748,7 +2751,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         }
         box.addView(modeGroup);
 
-        Button importWgBtn = AsciiUi.dialogButton(this, "Import wireguard.conf", AsciiUi.FG_GREEN, false);
+        Button importWgBtn = AsciiUi.dialogButton(this, "Import wireguard.conf", AsciiUi.FG_TEAL, false);
         importWgBtn.setOnClickListener(v -> {
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             pick.addCategory(Intent.CATEGORY_OPENABLE);
@@ -2787,7 +2790,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         cancelBtn.setOnClickListener(v -> dlg.dismiss());
         actions.addView(cancelBtn);
 
-        Button saveBtn = AsciiUi.dialogButton(this, "Save & Connect", AsciiUi.FG_GREEN, true);
+        Button saveBtn = AsciiUi.dialogButton(this, "Save & Connect", AsciiUi.FG_TEAL, true);
         saveBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
         saveBtn.setOnClickListener(v -> {
             String h = hostEdit.getText().toString().trim();
@@ -2840,7 +2843,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
     }
 
     private TextView makeSectionHeading(String title) {
-        TextView tv = AsciiUi.monoText(this, title, AsciiUi.FG_GREEN, 13.5f, true);
+        TextView tv = AsciiUi.monoText(this, title, AsciiUi.FG_TEAL, 13.5f, true);
         tv.setPadding(0, dp(16), 0, dp(6));
         return tv;
     }
@@ -2850,7 +2853,7 @@ public class MainActivity extends Activity implements NativeBridge.SessionCallba
         et.setHint(hint);
         et.setHintTextColor(AsciiUi.FG_MUTED);
         et.setText(value);
-        et.setTextColor(AsciiUi.FG_GREEN);
+        et.setTextColor(AsciiUi.FG_TEAL);
         et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         et.setTypeface(Typeface.MONOSPACE);
         et.setBackground(AsciiUi.outline(this, AsciiUi.BG_INSET, AsciiUi.FG_ACCENT));

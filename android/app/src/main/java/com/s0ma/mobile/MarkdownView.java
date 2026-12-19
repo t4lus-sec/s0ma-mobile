@@ -24,9 +24,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Native flat-terminal Markdown renderer (#0C0C0C + #00FF00 / #008F11):
- * headings, bold/italic/code/links/strikethrough, bullet & checkbox lists,
- * blockquotes, horizontal rules, aligned monospace tables, and fenced code blocks with copy.
+ * Native flat-terminal Markdown renderer matching s0ma TUI (Breath Dark + src/markdown.rs):
+ * #33FF33 headings, #1ABC9C code/bullets/tables, #3DAEE9 links, #16A085 rules/borders,
+ * #DCE6EC body prose, #7F8C8D quotes/strikethrough.
  */
 final class MarkdownView {
 
@@ -191,7 +191,7 @@ final class MarkdownView {
 
     private static View makeListItem(Context ctx, String trimmed, int indent) {
         String bullet;
-        int bulletColor = AsciiUi.FG_ACCENT;
+        int bulletColor = AsciiUi.FG_TEAL;
         String body;
 
         if (trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ")
@@ -201,7 +201,7 @@ final class MarkdownView {
             body = trimmed.substring(6);
         } else if (trimmed.startsWith("- [ ] ") || trimmed.startsWith("* [ ] ")) {
             bullet = "[ ] ";
-            bulletColor = AsciiUi.FG_ACCENT;
+            bulletColor = AsciiUi.FG_MUTED;
             body = trimmed.substring(6);
         } else if ((trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ "))) {
             bullet = "• ";
@@ -276,7 +276,7 @@ final class MarkdownView {
         hdr.addView(lbl);
 
         final String copyPayload = code;
-        hdr.addView(AsciiUi.flatButton(ctx, "copy", AsciiUi.FG_GREEN, AsciiUi.FG_ACCENT, false,
+        hdr.addView(AsciiUi.flatButton(ctx, "copy", AsciiUi.FG_TEAL, AsciiUi.FG_ACCENT, false,
                 10.5f, 8, 3, () -> {
                     ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) {
@@ -289,7 +289,7 @@ final class MarkdownView {
 
         HorizontalScrollView hsv = new HorizontalScrollView(ctx);
         hsv.setHorizontalScrollBarEnabled(true);
-        TextView codeTv = AsciiUi.monoText(ctx, code, AsciiUi.FG_GREEN, 12f, false);
+        TextView codeTv = AsciiUi.monoText(ctx, code, AsciiUi.FG_TEAL, 12f, false);
         codeTv.setPadding(dp(ctx, 9), dp(ctx, 8), dp(ctx, 9), dp(ctx, 8));
         codeTv.setLineSpacing(0f, 1.24f);
         codeTv.setTextIsSelectable(true);
@@ -320,7 +320,7 @@ final class MarkdownView {
                 for (int p = cell.length(); p < widths[c]; p++) ssb.append(' ');
             }
             if (r == 0) {
-                ssb.setSpan(new ForegroundColorSpan(AsciiUi.FG_GREEN), lineStart, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.setSpan(new ForegroundColorSpan(AsciiUi.FG_TEAL), lineStart, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 ssb.setSpan(new StyleSpan(Typeface.BOLD), lineStart, ssb.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 ssb.append('\n');
                 int sepStart = ssb.length();
@@ -368,7 +368,7 @@ final class MarkdownView {
                 if (end > i + 1) {
                     int s = out.length();
                     out.append(src.substring(i + 1, end));
-                    out.setSpan(new ForegroundColorSpan(AsciiUi.FG_GREEN), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    out.setSpan(new ForegroundColorSpan(AsciiUi.FG_TEAL), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     out.setSpan(new BackgroundColorSpan(AsciiUi.BG_INSET), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     i = end + 1;
                     continue;
@@ -418,7 +418,7 @@ final class MarkdownView {
                     if (closeP > closeB + 2) {
                         int s = out.length();
                         out.append(src.substring(i + 1, closeB));
-                        out.setSpan(new ForegroundColorSpan(AsciiUi.FG_GREEN), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                        out.setSpan(new ForegroundColorSpan(AsciiUi.FG_LINK), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                         out.setSpan(new UnderlineSpan(), s, out.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                         i = closeP + 1;
                         continue;

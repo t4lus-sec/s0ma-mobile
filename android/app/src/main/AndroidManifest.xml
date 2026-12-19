@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.s0ma.mobile"
-    android:versionCode="9"
-    android:versionName="2.5.0-experiments">
+    android:versionCode="10"
+    android:versionName="2.5.1-breath">
 
     <uses-sdk
         android:minSdkVersion="26"
